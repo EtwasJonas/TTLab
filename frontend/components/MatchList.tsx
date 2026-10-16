@@ -100,9 +100,9 @@ export default function MatchList({ matches, onSelectMatch, onDeleteMatch }: Mat
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (confirm(language === 'de' 
-                        ? `Möchtest du "${match.original_filename}" wirklich löschen?` 
-                        : `Are you sure you want to delete "${match.original_filename}"?`)) {
+                      if (confirm(language === 'de'
+                        ? `Möchtest du "${match.custom_title || match.original_filename}" wirklich löschen?`
+                        : `Are you sure you want to delete "${match.custom_title || match.original_filename}"?`)) {
                         onDeleteMatch(match.id);
                       }
                     }}
