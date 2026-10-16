@@ -482,9 +482,9 @@ ttlab/data/
 
 ---
 
-### V0.6 (In Entwicklung - Ball-Tracking-Modell YOLOv8n)
+### V0.6 (Abschluss 04.10.2026 - Ball-Tracking-Modell YOLOv8n)
 
-**Status: Phase 1 abgeschlossen, Phase 2 (ML-Integration) umgesetzt & verifiziert – Tests eingecheckt (Stand 27.09.2026)**
+**Status: VOLLSTÄNDIG (04.10.2026)** – Labeling, Training, ML-Integration, Masken-Entscheidung, ML-Realtest, Evaluation und automatische Tests sind abgeschlossen (Details in den Abschnitten unten). Offen ist nur noch eine **Nutzer-Verifikation nach dem letzten Fix** (s. u. „Letzter Stand").
 
 **Status Labeling (User): 618 Frames gelabelt** (517 mit Ball, 101 Negativ-Frames, Datensatz `v1-ml-training`, bereits exportiert) – Ziel ~600 erreicht. Training auf dem Desktop-PC steht aus.
 
@@ -905,11 +905,11 @@ alembic upgrade head
 | ~~Labeling Tool~~ | ✅ Erledigt (Phase 1 V0.6, siehe Versionshistorie) | - | - |
 | ~~Trainings-Skripte (train_yolo.py, export_onnx.py)~~ | ✅ Erledigt | - | - |
 | Datensatz sammeln (500-1000 Frames) | ✅ Erledigt: 618 Frames (517 Ball / 101 Negativ), exportiert | - | - |
-| YOLOv8n Training | 🟡 User-Aufgabe (GTX-1050-Desktop), ZIP-Download bereit | Hoch | 4h |
-| ~~Ball-Tracking Integration (Phase 2)~~ | ✅ Code fertig & verifiziert (offen: Masken-Semantik, ML-Realtest) | - | - |
-| Evaluation Heuristik vs. ML (Phase 3) | ⚪ Pending (braucht trainiertes Modell) | Hoch | 4h |
+| YOLOv8n Training | ✅ Erledigt (04.10.2026): mAP50 0.804 on GTX 1050, `torch==2.5.1+cu118` | - | - |
+| ~~Ball-Tracking Integration (Phase 2)~~ | ✅ Code fertig & verifiziert | - | - |
+| Evaluation Heuristik vs. ML (Phase 3) | ✅ Erledigt (04.10.2026): `evaluate.py`, ML > Heuristik, Default ML + Platte | - | - |
 | E2E-Tests ins Repo (Paket 2) | ✅ Erledigt (27.09.2026): `frontend/e2e/`, `npm run e2e`, 6/6 grün | - | - |
-| pytest-Backend-Tests (Paket 3) | ✅ Erledigt (27.09.2026): `backend/tests/`, 48/48 grün, `requirements-dev.txt` | - | - |
+| pytest-Backend-Tests (Paket 3) | ✅ Erledigt (27.09.2026): `backend/tests/`, 68/68 grün, `requirements-dev.txt` | - | - |
 
 ### Mittelfristig (Q4 2026)
 
@@ -2313,30 +2313,49 @@ export default function RallyTimeline({
 
 ## Nächste Schritte
 
-### Sofort (nächste Sitzung: V0.6 fortsetzen – Pakete 2 & 3)
+### V0.6 abgeschlossen – Letzter Stand & Übergabe an V0.7 (04.10.2026)
 
-**Aktueller Stand:** Phase 2 Code fertig & verifiziert (siehe Versionshistorie V0.6), uncommittet (Stand 20.09.2026): `backend/app/ball_detector.py` (neu), `rally_detection.py`, `video_processor.py`, `labeling.py`, `models.py`, `database.py`, `schemas.py`, `main.py`, `requirements.txt` (+ onnxruntime), `PROJEKTUEBERGABE.md`. Frontend-Änderungen aus derselben Sitzung (ShortcutsModal-Portal-Fix, FrameLabeler-Watchdog/Last-Labeled-Button, Sprungweiten-Feld) ebenfalls uncommittet. **Commit-Vorschlag:** zwei Commits: 1) Frontend-Fixes „V0.6 UX: Shortcut-Modal-Portal, Frame-Lade-Watchdog, letzter gelabelter Frame, Sprungweite einstellbar", 2) Backend „V0.6 Phase 2: Ball-Detector (ML+Heuristik-Fallback), Rotations-Fix, model_version".
+**V0.6 ist vollständig umgesetzt, committet und gepusht** (Branch `ml-ball-recognition`, Stand `07d9383`). Working Tree sauber. Alle Daten-Pfade sind jetzt absolut (cwd-unabhängig), das Backend startet über die `.bat` garantiert mit dem venv-Python.
 
-**WICHTIG für die nächste Sitzung:**
-1. ~~**Offene Masken-Frage klären**~~ ✅ **Erledigt (27.09.2026):** Tischplatte bleibt Default (Faktor 0.0) – Ground-Truth-Messung siehe Versionshistorie V0.6. Beim ML-Realtest zusätzlich `TTLAB_PLAY_ZONE=0.5/1.0` gegen dieselbe Ground-Truth messen (Hypothese: ML-Detektor + Zone = Recall-Gewinn ohne Präzisionsverlust).
-2. ~~**Paket 2 – E2E-Tests ins Repo**~~ ✅ **Erledigt (27.09.2026):** 6 Suiten unter `frontend/e2e/` (test-draw/jump/scroll/modal/rapid/lastlabeled.mjs, 1:1 aus der vorherigen Sitzung überführt, 2 kaputte Assertionen korrigiert), Runner `npm run e2e` (Exit-Code pro Suite via `process.exitCode`), `puppeteer-core` als devDependency, README mit Voraussetzungen. **Alle 6 Suiten laufen grün** (verifiziert am 27.09.2026). Suiten legen eigene `uitest_*`/`jumptest_*`/…-Datensätze an, `v1-ml-training` wird nie angefasst.
-3. ~~**Paket 3 – pytest**~~ ✅ **Erledigt (27.09.2026):** `backend/tests/` mit `test_labeling.py` (BBox-Validierung, Altformat-Migration, BOM, kaputtes JSON, Export-Determinismus + data.yaml-Portabilität + Multi-Box/Negativ-Labels, Stats), `test_highlights.py` (classify_highlight-Grenzfälle: exakt 10s/24 Impacts/0.9×max, max_score=0, Cap bei 1.0), `test_bounce_filter.py` (7 Bounce-Szenarien + Nicht-Mutation), `test_video_processor.py` (_parse_frame_rate inkl. eval-Injektion & 0-Divisor, rotate_frame 0°=No-Op gleiche Objekt-Identität, 90/180/270, Roundtrip). **48/48 Tests grün** (`python -m pytest tests`). `requirements-dev.txt` (pytest) angelegt. Phase-2-Verifikationsskripte eingecheckt unter `backend/tests/phase2_verification/` (README erklärt Bit-Identitäts-Workflow; `.npy`-Baseline bewusst nicht im Repo). Hinweis: das Backend-venv wurde verschoben – pip nur per `python -m pip` nutzen, `pip.exe` zeigt noch auf den alten Pfad.
-4. ~~**Nach dem Training des Users:** `data/models/ball_yolov8n.onnx` liegt bereit → komplette Analyse eines Matches mit ML laufen lassen, mit Heuristik + User-Ground-Truth vergleichen; Evaluationsskript `evaluate.py` bauen~~ ✅ **Erledigt (04.10.2026):** Modell trainiert (mAP50 0.804), `evaluate.py` gebaut, ML-Realtest gegen Ground-Truth gefahren – Ergebnisse + Entscheidung siehe „ML-REALTEST ABSCHLOSSEN" in der Versionshistorie. Nächste Hebel: Modell-Recall verbessern (mehr Frames), danach V0.7.
+**Letzter Stand (relevanter Fix der letzten Sitzung, 04.10.2026):**
+- **ML war in den UI-Analysen NIE aktiv:** Die Analysen von Match 7/8 liefen mit `heuristic_v0.5`, weil das Backend in einer **globalen Miniforge-Python-Umgebung** (ohne onnxruntime) gestartet worden war – `activate && uvicorn` in der Bat war nicht robust genug, und der stille Fallback blieb unbemerkt (Health meldete fälschlich `ok: true`). **Fixes (Commit `4bb9cd7` + `07d9383`):** `TTLab starten.bat` ruft das Backend nun explizit mit `venv\Scripts\python.exe -m uvicorn ...` auf; `/api/health` zeigt `python:`, `ok`, `aktiv`, `model_file`, `models_dir` und markiert einen Fallback als `ok: false` MIT Fehlermeldung. Verifiziert: Health meldet `python: ...\backend\venv\Scripts\python.exe`, `"ok": true, "aktiv": "ball_yolov8n"`.
+- **`DELETE /api/matches/{id}` war fragil** (File-Lock → 500-Crash): schließt jetzt Labeling-Reader, retryt kurz und antwortet bei dauerhafter Sperre mit **409 + verständlicher Meldung** statt Crash.
+- **Ground-Truth gegen versehentliches Löschen geschützt:** Match 2 + Match 7 tragen in der UI den Titel `MATCH 2/7 - NICHT LOESCHEN (Ground-Truth)`; der Lösch-Dialog zeigt den Titel.
 
-**Beenden-Funktion & Start-Skript-Fix (27.09.2026, umgesetzt & E2E-verifiziert):**
+**⚠️ OFFENE NUTZER-VERIFIKATION (eine Aktion, dann ist V0.6 wirklich zu):**
+1. TTLab über die Desktop-Bat neu starten.
+2. `http://localhost:8000/api/health` prüfen → `aktiv: ball_yolov8n`.
+3. Ein **neues** Video hochladen + analysieren und beobachten: deutlich weniger Müll-Clips, fragwürdige als ⚠ review. Falls dabei echte Rally-Clips weiter „zu schnell abgeschnitten" wirken → Beispiel (Match + Zeit) notieren; das wäre dann ein eigener kleiner Tuningschritt (Clip-Ränder `rally_buffer_start/end`), KEIN V0.6-Blocker für die Kernfunktion.
+4. Match 2 und Match 7 weiterhin NICHT neu analysieren/löschen (Ground-Truth).
+
+**Historischer Stand (V0.6-Phasen, alle erledigt):**
+1. ~~Offene Masken-Frage~~ ✅ ENTSCHIEDEN (27.09.2026): Tischplatte (`TTLAB_PLAY_ZONE=0.0`) bleibt Default – Ground-Truth-Messung siehe Versionshistorie.
+2. ~~Paket 2 – E2E-Tests~~ ✅ (27.09.2026): 6 Suiten unter `frontend/e2e/` (test-draw/jump/scroll/modal/rapid/lastlabeled.mjs), Runner `npm run e2e`, 6/6 grün. Suiten nutzen eigene `uitest_*`/`jumptest_*`-Datensätze, `v1-ml-training` wird nie angefasst.
+3. ~~Paket 3 – pytest~~ ✅ (27.09.2026): `backend/tests/`, **68/68 grün** (`python -m pytest tests`), `requirements-dev.txt`. Phase-2-Verifikationsskripte unter `backend/tests/phase2_verification/` (Bit-Identitäts-Workflow im README). Venv-Hinweis: pip NUR per `python -m pip` (pip.exe zeigt auf alten Pfad).
+4. ~~Training + ML-Realtest + evaluate.py~~ ✅ (04.10.2026): mAP50 0.804 (GTX 1050, `torch==2.5.1+cu118`), ONNX in `data/models/ball_yolov8n.onnx`, Feature-Analyse + Rally-Gate (Commit `d8a734d`), ML-Realtest + Entscheidung (Commit `fa61db1`), `evaluate.py` (Commit `44fa60a`). Training-Setup-Fixes in `backend/ml/README.md` + `train_yolo.py` (Commit `7dc919b`: absolute data.yaml-Pfade, cu118-Hinweis, LF-Export).
+
+**Beenden-Funktion & Start-Skript (27.09.2026, umgesetzt & E2E-verifiziert):**
 - **`TTLab starten.bat`:** Räumt vor dem Start alte TTLab-Prozesse auf (schließt Fenster mit Titel „TTLab Backend/Frontend" per `taskkill /T /F`, killt alles auf Port 8000/3000 per PowerShell) – der `WinError 10013` (Port durch vergessenen alten Prozess belegt) kann so nicht mehr auftreten. **Ortsunabhängig:** Liegt die .bat nicht im Projektordner (z.B. Desktop-Kopie), fällt sie auf den festen Pfad `C:\Users\Jonas\Documents\OpenCode\ttlab\` zurück (mit Fehlermeldung, falls auch der nicht existiert) – Desktop-Kopie und Repo-Version sind identisch.
 - **Windows-Terminal-Fix im Shutdown:** `start`-Fenster öffnen bei Win11-Default in Windows Terminal, wo `cmd.exe` keinen Fenstertitel trägt – das Skript sammelt deshalb die **Eltern-cmd-Kette jedes Server-Prozesses VOR dem Kill** (CIM-Instanzen verschwinden mit dem Prozess!) und schließt alle cmd-Vorfahren (inkl. npm.cmd-Zwischenschicht), tötet aber niemals `WindowsTerminal.exe` selbst (fremde Tabs des Nutzers).
 - **Beenden-Button** oben rechts (`ShutdownButton.tsx`, rot, „⏻ Beenden", DE/EN, Bestätigungs-Schritt): ruft `POST /api/shutdown`. Der Endpoint **verweigert mit 409, solange ein Match `status="processing"` hat** (Notizen & Labeling speichern ohnehin automatisch – Debounce/Auto-Save). Sonst startet er `shutdown_ttlab.ps1` (Repo-Root, detached via `CREATE_NO_WINDOW` + DEVNULL-Handles – `DETACHED_PROCESS`+`close_fds` lässt PowerShell lautlos sterben!) und beendet: Backend-PID, alles auf Port 8000/3000, die TTLab-Shell-Fenster. Frontend versucht `window.close()` und zeigt sonst ein Vollbild-Overlay „TTLab wurde beendet – Tab kann geschlossen werden".
 - **Verifikation:** Echter Shutdown-Run (Ports 8000+3000 tot, beide Dummy-Shell-Fenster geschlossen, Log `%TEMP%\ttlab_shutdown.log`), 409-Schutz mit künstlich laufender Analyse (Backend überlebt), Button im Frontend-Markup. Stolperfalle entdeckt: Der Backend-Start setzt `processing`-Matches auf `pending` zurück (Stale-Reset im lifespan) – der 409-Test muss den Status NACH dem Start setzen.
 
-### Danach (V0.7/V0.8)
+### Nächste Sitzung: V0.7 (Shot-Klassifikation) – oder Modell-Verbesserung
 
+**Erster Schritt in der neuen Sitzung (unabhängig vom Ziel):** die offene Nutzer-Verifikation oben abschließen (Health-Check + neues Video mit ML analysieren, ggf. „zu kurze Clips"-Rückmeldung festhalten).
+
+**Option A – Modell und Rally-Erkennung weiter verbessern (empfohlen vor V0.7, kleiner Aufwand):**
+- Modell-Recall (0.753) erhöhen: mehr/diversere Frames labeln (schnelle Bälle, schlechtes Licht), 2. Modell-Generation (jetzt existiert das Labeling-Tool + Export-Workflow).
+- Rally-Gate verfeinern: Messdaten liegen gelagert (`%TEMP%\ttlab_evaluate_cache\group_data.json`, Skripte in `%TEMP%\opencode\`); offene Idee: Ball-Geschwindigkeit/Richtung zwischen Frames, Cadence-Analyse.
+- Clip-Ränder (`rally_buffer_start/end`) bei Bedarf nachjustieren, falls der ML-Praxistest „zu kurze Clips" bestätigt.
+
+**Option B – direkt V0.7 (Shot-Klassifikation):**
 1. **Shot-Klassifikation (V0.7)**
    - Datensatz für Vorhand/Rückhand/Topspin/Slice sammeln
    - CNN-LSTM Hybrid-Modell trainieren
    - In Rally-Erkennung integrieren
 
-2. **Taktik-Analyse (V0.8)**
+**Danach: V0.8 Taktik-Analyse**
    - Heatmap-Visualisierung implementieren
    - Pattern-Mining (welche Ballfolgen führen zu Punkten?)
    - Gegner-Schwachstellen identifizieren
