@@ -1,10 +1,14 @@
 # TTLab – Arbeitskonventionen für Coding-Agenten
 
-## Git: Committe und pushe proaktiv
+## Git: Committe und pushe proaktiv – aber nicht alles
 
 - **Sobald eine abgeschlossene, verifizierte Arbeitseinheit steht: committen UND auf
-  GitHub pushen** (Remote `origin`, aktuell Branch `ml-ball-recognition`). Nicht auf
-  Aufforderung warten – der Nutzer hat dies ausdrücklich so gewünscht (27.09.2026).
+  GitHub pushen** (Remote `origin`, aktuell Branch `ml-ball-recognition`).
+- **Aber: keine unnötigen Commits** (Klarstellung des Nutzers, 04.10.2026). Kleine
+  Änderungen (z.B. renaming eines Matches im UI, Ein-Zeilen-UX-Tweaks, Doku-
+  Kleinigkeiten) gehören NICHT sofort in einen eigenen Commit – sie sammeln sich
+  und wandern in den nächsten thematisch passenden Commit. Profi-Standard: ein
+  Commit pro abgeschlossenem Thema/Feature, nicht pro Toolkit-Interaktion.
 - Logische Commits (ein Thema pro Commit, deutsche Beschreibung im Stil der bisherigen
   Historie). Vor jedem Commit: `git status` + `git diff` prüfen, nichts Unbekanntes
   oder Secrethaftes commiten, Build-Artefakte draußen lassen.

@@ -26,7 +26,7 @@ powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8000,3000 -State
 
 REM Backend in separatem Fenster starten
 pushd "%TTLAB_ROOT%backend"
-start "TTLab Backend" cmd /k ".\venv\Scripts\activate && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+start "TTLab Backend" cmd /k ".\venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000"
 popd
 
 REM Warten bis Backend bereit ist

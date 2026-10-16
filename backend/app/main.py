@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete, func, or_, select
 from typing import List, Tuple
 import os
+import sys
 import uuid
 import json
 import time
@@ -64,21 +65,26 @@ async def lifespan(app: FastAPI):
     # (/api/health): so sieht man SOFORT, ob das ML-Modell aktiv ist oder die
     # Heuristik greift - inklusive der echten Fehlermeldung beim Laden.
     global BALL_DETECTOR_STATUS
-    from app.ball_detector import MODELS_DIR, create_ball_detector, find_model_file
+    from app.ball_detector import MODELS_DIR, find_model_file
     model_file = find_model_file()
     BALL_DETECTOR_STATUS = {
         "mode": os.getenv("TTLAB_BALL_DETECTION", "auto"),
         "models_dir": MODELS_DIR,
         "model_file": os.path.basename(model_file) if model_file else None,
         "cwd": os.getcwd(),
+        "python": sys.executable,
     }
     if model_file:
         try:
-            detector = create_ball_detector()
+            from app.ball_detector import MLBallDetector
+
+            detector = MLBallDetector(model_file)
             BALL_DETECTOR_STATUS.update(ok=True, aktiv=detector.model_version)
             print(f"[OK] ML-Ballerkennung bereit: {detector.model_version}")
         except Exception as e:  # noqa: BLE001 - diagnose, do not crash startup
-            BALL_DETECTOR_STATUS.update(ok=False, error=str(e))
+            BALL_DETECTOR_STATUS.update(
+                ok=False, aktiv="heuristic_v0.5 (FALLBACK - ML fehlgeschlagen)", error=str(e)
+            )
             print(f"[WARNUNG] ML-Modell konnte beim Start NICHT geladen werden: {e}")
     else:
         BALL_DETECTOR_STATUS.update(ok=False, aktiv="heuristic_v0.5",
@@ -629,21 +635,49 @@ async def get_video(video_filename: str):
 async def delete_match(match_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Match).where(Match.id == match_id))
     match = result.scalar_one_or_none()
-    
+
     if not match:
         raise HTTPException(status_code=404, detail="Match nicht gefunden")
 
-    if match.file_path and os.path.exists(match.file_path):
-        os.remove(match.file_path)
+    # Dateien können von anderen Prozessen geöffnet sein (Labeling-Reader
+    # mit persistentem VideoCapture, Browser-Stream, Antivirus-Scan).
+    # Reader schließen + kurze Retry-Schleife; wenn weiterhin gesperrt,
+    # Match NICHT löschen, sondern verständlich antworten.
+    labeling._readers.close_video(match.file_path)
 
-    rally_result = await db.execute(
-        select(Rally).where(Rally.match_id == match_id)
-    )
-    rallies = rally_result.scalars().all()
-    
-    for rally in rallies:
-        if rally.clip_path and os.path.exists(rally.clip_path):
-            os.remove(rally.clip_path)
+    def _remove_with_retry(path: str) -> None:
+        for attempt in range(4):
+            try:
+                os.remove(path)
+                return
+            except PermissionError:
+                if attempt == 3:
+                    raise
+                time.sleep(0.5)
+
+    try:
+        if match.file_path and os.path.exists(match.file_path):
+            _remove_with_retry(match.file_path)
+
+        rally_result = await db.execute(
+            select(Rally).where(Rally.match_id == match_id)
+        )
+        rallies = rally_result.scalars().all()
+
+        for rally in rallies:
+            if rally.clip_path and os.path.exists(rally.clip_path):
+                labeling._readers.close_video(rally.clip_path)
+                _remove_with_retry(rally.clip_path)
+    except PermissionError:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Match kann nicht gelöscht werden: Die Video-/Clip-Datei wird "
+                "noch von einem anderen Programm verwendet (z.B. offener "
+                "Videoplayer oder Antivirus-Scan). Fenster schließen und "
+                "erneut versuchen."
+            ),
+        )
     
     # Bulk delete rallies instead of one DELETE per row
     await db.execute(delete(Rally).where(Rally.match_id == match_id))
