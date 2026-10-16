@@ -40,6 +40,10 @@ load_dotenv()
 
 UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1 MB chunks so large videos don't fill RAM
 
+# Projektstamm (backend/app -> zwei Ebenen hoch) - Basis fuer alle
+# absoluten Daten-Pfade und das Shutdown-Skript.
+_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -55,6 +59,31 @@ async def lifespan(app: FastAPI):
             stale_match.progress_message = "Analyse kann erneut gestartet werden"
         await db.commit()
     print("[OK] Datenbank initialisiert")
+
+    # Ball-Detektor beim Start Probe-laden und das Ergebnis sichtbar machen
+    # (/api/health): so sieht man SOFORT, ob das ML-Modell aktiv ist oder die
+    # Heuristik greift - inklusive der echten Fehlermeldung beim Laden.
+    global BALL_DETECTOR_STATUS
+    from app.ball_detector import MODELS_DIR, create_ball_detector, find_model_file
+    model_file = find_model_file()
+    BALL_DETECTOR_STATUS = {
+        "mode": os.getenv("TTLAB_BALL_DETECTION", "auto"),
+        "models_dir": MODELS_DIR,
+        "model_file": os.path.basename(model_file) if model_file else None,
+        "cwd": os.getcwd(),
+    }
+    if model_file:
+        try:
+            detector = create_ball_detector()
+            BALL_DETECTOR_STATUS.update(ok=True, aktiv=detector.model_version)
+            print(f"[OK] ML-Ballerkennung bereit: {detector.model_version}")
+        except Exception as e:  # noqa: BLE001 - diagnose, do not crash startup
+            BALL_DETECTOR_STATUS.update(ok=False, error=str(e))
+            print(f"[WARNUNG] ML-Modell konnte beim Start NICHT geladen werden: {e}")
+    else:
+        BALL_DETECTOR_STATUS.update(ok=False, aktiv="heuristic_v0.5",
+                                    error=f"Kein .onnx in {MODELS_DIR}")
+        print(f"[HINWEIS] Kein ML-Modell in {MODELS_DIR} - Heuristik aktiv")
     yield
 
 
@@ -68,8 +97,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-VIDEO_STORAGE_PATH = os.getenv("VIDEO_STORAGE_PATH", "../data/videos")
-CLIP_STORAGE_PATH = os.getenv("CLIP_STORAGE_PATH", "../data/clips")
+# Absolute Default-Pfade (Projektstamm/data), unabhaengig vom
+# Arbeitsverzeichnis des Prozesses; .env kann ueberschreiben.
+_PROJECT_DATA = os.path.join(_PROJECT_ROOT, "data")
+VIDEO_STORAGE_PATH = os.getenv("VIDEO_STORAGE_PATH", os.path.join(_PROJECT_DATA, "videos"))
+CLIP_STORAGE_PATH = os.getenv("CLIP_STORAGE_PATH", os.path.join(_PROJECT_DATA, "clips"))
 
 os.makedirs(VIDEO_STORAGE_PATH, exist_ok=True)
 os.makedirs(CLIP_STORAGE_PATH, exist_ok=True)
@@ -809,9 +841,12 @@ async def download_labeling_dataset(dataset: str):
     )
 
 
+BALL_DETECTOR_STATUS: dict = {}
+
+
 @app.get("/api/health")
 async def health_check():
-    return {"status": "healthy", "version": "0.1.0"}
+    return {"status": "healthy", "version": "0.1.0", "ball_detection": BALL_DETECTOR_STATUS}
 
 
 # ---------------------------------------------------------------------------
@@ -819,7 +854,6 @@ async def health_check():
 # und die TTLab-Shell-Fenster herunter.
 # ---------------------------------------------------------------------------
 
-_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _SHUTDOWN_SCRIPT = os.path.join(_PROJECT_ROOT, "shutdown_ttlab.ps1")
 
 

@@ -50,7 +50,14 @@ from app.video_processor import (
     rotate_frame,
 )
 
-DATASETS_PATH = os.getenv("DATASETS_PATH", "../data/datasets")
+# Absolute default (backend/app -> project root/data/datasets) so the
+# labeling API does not depend on the server process working directory.
+# DATASETS_PATH env var (or tests) can still override.
+_DATASETS_PATH_DEFAULT = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "datasets")
+)
+
+DATASETS_PATH = os.getenv("DATASETS_PATH", _DATASETS_PATH_DEFAULT)
 
 # Quality/size trade-off for the JPEG frames sent to the labeling UI.
 # Training images are ALWAYS saved at full resolution regardless of this.

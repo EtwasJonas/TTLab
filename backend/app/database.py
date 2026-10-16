@@ -6,7 +6,13 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///../data/db/ttlab.db")
+# Absolute Default-Pfade (abgeleitet von diesem Modul, backend/app ->
+# Projektstamm/data), damit der Server nicht vom Arbeitsverzeichnis des
+# Prozesses abhaengt. .env kann weiterhin ueberschreiben.
+_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+_DEFAULT_DB = "sqlite+aiosqlite:///" + os.path.join(_PROJECT_ROOT, "data", "db", "ttlab.db").replace("\\", "/")
+
+DATABASE_URL = os.getenv("DATABASE_URL", _DEFAULT_DB)
 
 engine = create_async_engine(DATABASE_URL, echo=False)
 async_session_maker = async_sessionmaker(engine, expire_on_commit=False)

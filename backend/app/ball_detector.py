@@ -32,9 +32,15 @@ import numpy as np
 
 from app.video_processor import get_display_rotation
 
-# Search path for ONNX models (relative to the backend working directory,
-# consistent with the other data/ paths in main.py).
-MODELS_DIR = os.getenv("TTLAB_MODELS_DIR", "../data/models")
+# Search path for ONNX models. ABSOLUTE, derived from this file's location
+# (backend/app -> project root/data/models) so the model is found no matter
+# which working directory the server process was started from - a relative
+# path silently fell back to the heuristic whenever cwd != backend/.
+# TTLAB_MODELS_DIR overrides for custom setups.
+_MODELS_DIR_DEFAULT = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "models")
+)
+MODELS_DIR = os.getenv("TTLAB_MODELS_DIR", _MODELS_DIR_DEFAULT)
 
 HEURISTIC_MODEL_VERSION = "heuristic_v0.5"
 
@@ -258,7 +264,8 @@ def create_ball_detector() -> "object":
             except Exception as e:  # noqa: BLE001 - fall back, never break
                 print(
                     f"[WARNUNG] ML-Modell konnte nicht geladen werden ({e}) - "
-                    f"weiche auf die Heuristik aus"
+                    f"weiche auf die Heuristik aus "
+                    f"(Modell: {model_path}, cwd: {os.getcwd()})"
                 )
         elif mode == "ml":
             print("[WARNUNG] TTLAB_BALL_DETECTION=ml, aber kein Modell in "
