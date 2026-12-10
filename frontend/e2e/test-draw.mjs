@@ -5,6 +5,7 @@ const EDGE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
 const APP = "http://localhost:3000";
 const API = "http://localhost:8000";
 const dataset = `uitest_${Date.now()}`;
+let clicked = null;
 
 const browser = await puppeteer.launch({
   executablePath: EDGE,
@@ -47,17 +48,16 @@ try {
     () => document.querySelectorAll("button").length > 0,
     { timeout: 10000 }
   );
-  const clicked = await page.evaluate(() => {
+  clicked = await page.evaluate(() => {
     const cards = [...document.querySelectorAll("button")].filter((b) =>
       b.innerText.match(/#(\d+)/)
     );
-    if (cards.length === 0) return false;
+    if (cards.length === 0) return null;
     cards[0].click();
-    return true;
+    return Number(cards[0].innerText.match(/#(\d+)/)[1]);
   });
-  step("Video ausgewählt", clicked);
-  if (!clicked) throw new Error("Keine Video-Karten gefunden");
-
+  step("Video ausgewählt", clicked !== null, clicked ? `Match #${clicked}` : "");
+  if (clicked === null) throw new Error("Keine Video-Karten gefunden");
   // --- 4. Wait for workbench (overlay + image) ---
   await page.waitForSelector('[data-testid="draw-overlay"]', { timeout: 15000 });
   await page.waitForFunction(() => {
@@ -138,9 +138,9 @@ try {
 } finally {
   console.log("\nBrowser-Konsole (Fehler):");
   console.log(consoleErrors.length ? consoleErrors.join("\n") : "(keine)");
-  // Cleanup test dataset
+  // Cleanup test annotation (frame 0 of the clicked match)
   try {
-    await fetch(`${API}/api/labeling/datasets/${dataset}/annotations/5/0`, { method: "DELETE" }).catch(() => {});
+    await fetch(`${API}/api/labeling/datasets/${dataset}/annotations/${clicked}/0`, { method: "DELETE" }).catch(() => {});
   } catch {}
   await browser.close();
 }

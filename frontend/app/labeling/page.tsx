@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLanguage } from "../../lib/LanguageContext";
 import { t } from "../../lib/translations";
 import { apiUrl } from "../../lib/api";
@@ -26,6 +26,19 @@ export default function LabelingPage() {
   const [exporting, setExporting] = useState(false);
   const [exportResult, setExportResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Labeled counts per match, computed once per annotations change instead
+  // of two filters per match on every render/keystroke.
+  const labeledStats = useMemo(() => {
+    const stats = new Map<number, { labeled: number; withBall: number }>();
+    for (const a of annotations) {
+      const entry = stats.get(a.match_id) ?? { labeled: 0, withBall: 0 };
+      entry.labeled += 1;
+      if (a.has_ball) entry.withBall += 1;
+      stats.set(a.match_id, entry);
+    }
+    return stats;
+  }, [annotations]);
 
   const fetchDatasets = useCallback(async () => {
     try {
@@ -240,7 +253,7 @@ export default function LabelingPage() {
             </p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               {matches.map((match) => {
-                const labeled = annotations.filter((a) => a.match_id === match.id).length;
+                const labeled = labeledStats.get(match.id)?.labeled ?? 0;
                 return (
                   <button
                     key={match.id}
@@ -256,9 +269,7 @@ export default function LabelingPage() {
                         ? t(language, "labeling.workbench.labeled_progress", {
                             labeled,
                             total: "?",
-                            withBall: annotations.filter(
-                              (a) => a.match_id === match.id && a.has_ball
-                            ).length,
+                            withBall: labeledStats.get(match.id)?.withBall ?? 0,
                           })
                         : t(language, "labeling.workbench.not_labeled")}
                     </p>
@@ -267,7 +278,7 @@ export default function LabelingPage() {
               })}
               {matches.length === 0 && (
                 <p className="text-sm text-slate-500">
-                  {t(language, "rally.no_rallies_detected")}
+                  {t(language, "labeling.match.empty")}
                 </p>
               )}
             </div>

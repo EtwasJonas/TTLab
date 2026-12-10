@@ -164,7 +164,6 @@ export default function Home() {
           }}
           onStartAnalysis={(mode) => startAnalysis(selectedMatch.id, mode)}
           lastUpdated={lastUpdated}
-          isPlayingClip={isPlayingClip}
           onClipPlayStart={() => setIsPlayingClip(true)}
           onClipPlayEnd={() => setIsPlayingClip(false)}
         />

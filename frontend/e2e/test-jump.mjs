@@ -40,12 +40,7 @@ try {
   const value = await page.evaluate(() => document.querySelector('input[type="number"]').value);
   step("Sprungweite auf 2s gesetzt", value === "2", `Wert: ${value}`);
 
-  // Read fps from the page (time display) to derive expected frames
-  const fps = await page.evaluate(() => {
-    const info = [...document.querySelectorAll("span")].find((s) => /Frame 1\//.test(s.innerText));
-    return info ? null : null;
-  });
-  // Get fps via API for the first match instead
+  // Get fps via API for the first match
   const matches = await (await fetch("http://127.0.0.1:8000/api/matches")).json();
   const matchId = matches[0].id;
   const videoInfo = await (await fetch(`http://127.0.0.1:8000/api/matches/${matchId}/video-info`)).json();
@@ -102,8 +97,5 @@ try {
   step("Test abgebrochen", false, e.message);
 } finally {
   await browser.close();
-  try {
-    await fetch(`http://127.0.0.1:8000/api/labeling/datasets/${dataset}`, { method: "GET" });
-  } catch {}
 }
 process.exitCode = stepFails ? 1 : 0;

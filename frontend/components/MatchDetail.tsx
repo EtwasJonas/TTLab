@@ -12,7 +12,6 @@ interface MatchDetailProps {
   onRefresh: () => void;
   onStartAnalysis?: (mode: AnalysisMode) => void;
   lastUpdated?: Date;
-  isPlayingClip?: boolean;
   onClipPlayStart?: () => void;
   onClipPlayEnd?: () => void;
 }
@@ -149,7 +148,7 @@ const formatTime = (seconds: number) => {
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}.${ms.toString().padStart(2, "0")}`;
 };
 
-export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis, lastUpdated, isPlayingClip, onClipPlayStart, onClipPlayEnd }: MatchDetailProps) {
+export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis, lastUpdated, onClipPlayStart, onClipPlayEnd }: MatchDetailProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const [currentRally, setCurrentRally] = useState<Rally | null>(null);
@@ -203,11 +202,6 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
   const getRallyNumber = (rallyId: number): number => rallyNumbers.get(rallyId) ?? 0;
 
   // Treat legacy rallies without a status as accepted. Also show "review" rallies for manual checking.
-  const allRallies = useMemo(() => localRallies.filter(r => {
-    const vs = r.validation_status as string | null | undefined;
-    return vs == null || vs === "" || vs === "accepted" || vs === "review" || vs === "rejected";
-  }), [localRallies]);
-
   // A rally counts as highlight when the user marked it OR the automatic
   // detection classified it as one.
   const isMarked = (r: Rally) => r.user_marked_highlight || r.is_highlight;
@@ -215,15 +209,15 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
   const displayedRallies = useMemo(() => {
     switch (filterMode) {
       case "highlights":
-        return allRallies.filter(isMarked);
+        return localRallies.filter(isMarked);
       case "accepted":
-        return allRallies.filter(r => r.validation_status === "accepted" || r.validation_status === "review");
+        return localRallies.filter(r => r.validation_status === "accepted" || r.validation_status === "review");
       case "rejected":
-        return allRallies.filter(r => r.validation_status === "rejected");
+        return localRallies.filter(r => r.validation_status === "rejected");
       default:
-        return allRallies;
+        return localRallies;
     }
-  }, [allRallies, filterMode]);
+  }, [localRallies, filterMode]);
 
   const progress = Math.max(0, Math.min(100, match.progress ?? 0));
 
@@ -255,9 +249,9 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
     // First try to find current rally in displayed rallies
     let currentIndex = displayedRallies.findIndex(r => r.id === currentRally.id);
     
-    // If not found (e.g., status changed and filtered out), use allRallies for navigation
+    // If not found (e.g., status changed and filtered out), use all rallies for navigation
     if (currentIndex === -1) {
-      const sortedAllRallies = [...allRallies].sort((a, b) => a.start_time - b.start_time);
+      const sortedAllRallies = [...localRallies].sort((a, b) => a.start_time - b.start_time);
       const currentAllIndex = sortedAllRallies.findIndex(r => r.id === currentRally.id);
       if (currentAllIndex === -1) return;
       
@@ -451,41 +445,27 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
     };
   }, []);
 
-  const downloadAllClips = async () => {
+  const downloadExport = async (exportPath: string, filename: string) => {
     try {
-      const response = await fetch(`${API_BASE}/api/matches/${match.id}/export-all-rallies-video?fast=true`);
-      if (!response.ok) throw new Error('Fast download failed');
-      
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `all_rallies_${match.id}.mp4`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error("Fast download failed, trying compatible mode:", error);
-      window.open(`${API_BASE}/api/matches/${match.id}/export-all-rallies-video`, '_blank');
-    }
-  };
-
-  const downloadHighlights = async () => {
-    try {
-      const response = await fetch(`${API_BASE}/api/matches/${match.id}/export-highlights-video?fast=true`);
+      const response = await fetch(`${API_BASE}${exportPath}?fast=true`);
       if (!response.ok) throw new Error('Fast download failed');
 
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `highlights_${match.id}.mp4`;
+      a.download = filename;
       a.click();
       window.URL.revokeObjectURL(url);
     } catch (error) {
       console.error("Fast download failed, trying compatible mode:", error);
-      window.open(`${API_BASE}/api/matches/${match.id}/export-highlights-video`, '_blank');
+      window.open(`${API_BASE}${exportPath}`, '_blank');
     }
   };
+
+  const downloadAllClips = () => downloadExport(`/api/matches/${match.id}/export-all-rallies-video`, `all_rallies_${match.id}.mp4`);
+
+  const downloadHighlights = () => downloadExport(`/api/matches/${match.id}/export-highlights-video`, `highlights_${match.id}.mp4`);
 
   const [reevaluating, setReevaluating] = useState(false);
 
@@ -562,17 +542,17 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
             <label className="text-sm text-slate-400">
               <span className="block mb-1">{t(language, 'match.detail.result_label')}</span>
               <select value={form.result} onChange={(event) => setForm({ ...form, result: event.target.value })} className="mt-1 w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-white">
-                <option value="unknown">{language === 'de' ? 'Unbekannt' : 'Unknown'}</option>
-                <option value="win">{language === 'de' ? 'Sieg' : 'Win'}</option>
-                <option value="loss">{language === 'de' ? 'Niederlage' : 'Loss'}</option>
-                <option value="draw">{language === 'de' ? 'Unentschieden' : 'Draw'}</option>
+                <option value="unknown">{t(language, 'match.result.unknown')}</option>
+                <option value="win">{t(language, 'match.result.win')}</option>
+                <option value="loss">{t(language, 'match.result.loss')}</option>
+                <option value="draw">{t(language, 'match.result.draw')}</option>
               </select>
             </label>
             <label className="text-sm text-slate-400 sm:col-span-2">
               <span className="block mb-1">{t(language, 'match.detail.notes')}</span>
               <textarea value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} rows={3} className="mt-1 w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-white outline-none focus:border-blue-400" />
             </label>
-            <button onClick={saveMetadata} disabled={saving} className="rounded-lg bg-blue-500 px-4 py-2 font-semibold text-white hover:bg-blue-400 disabled:opacity-50 sm:col-span-2">{saving ? (language === 'de' ? 'Speichere...' : 'Saving...') : t(language, 'match.detail.save')}</button>
+            <button onClick={saveMetadata} disabled={saving} className="rounded-lg bg-blue-500 px-4 py-2 font-semibold text-white hover:bg-blue-400 disabled:opacity-50 sm:col-span-2">{saving ? t(language, 'table_setup.saving') : t(language, 'match.detail.save')}</button>
           </div>
         ) : (
           <div className="mt-4 space-y-2">
@@ -842,7 +822,7 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
             <div className="p-4 border-b border-gray-700 flex items-center justify-between">
               <div>
                 <h3 className="font-semibold">{t(language, 'rally.timeline.title')}</h3>
-                <p className="text-xs text-slate-400 mt-1">{t(language, 'rally.timeline.displayed', { current: displayedRallies.length, total: allRallies.length })}</p>
+                <p className="text-xs text-slate-400 mt-1">{t(language, 'rally.timeline.displayed', { current: displayedRallies.length, total: localRallies.length })}</p>
               </div>
               <div className="flex items-center gap-2">
                 <select

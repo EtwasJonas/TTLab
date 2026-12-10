@@ -20,7 +20,6 @@ export default function VideoUpload({ onUploadComplete }: VideoUploadProps) {
     const file = event.target.files?.[0];
     if (!file) return;
 
-    const validTypes = ["video/mp4", "video/avi", "video/quicktime", "video/webm", "video/x-matroska"];
     const hasValidExtension = /\.(mp4|avi|mov|mkv|webm)$/i.test(file.name);
     
     if (!hasValidExtension) {

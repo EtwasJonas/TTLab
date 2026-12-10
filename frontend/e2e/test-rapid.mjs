@@ -100,7 +100,6 @@ try {
   }
   state = await imgState();
   console.log("Nach 3s:", JSON.stringify(state));
-  const expectedFrameOk = state.frameText && /Frame \d+/.test(state.frameText);
   step("Frame nach gemischtem Rapid-Jumping geladen", state.complete && state.naturalWidth > 0 && !state.loadingOverlayVisible);
 } catch (e) {
   step("Test abgebrochen", false, e.message);

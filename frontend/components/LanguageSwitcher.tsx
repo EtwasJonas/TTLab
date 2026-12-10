@@ -17,7 +17,7 @@ export default function LanguageSwitcher() {
           className="rounded-lg bg-white/[0.08] px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-white/[0.14] transition"
           title={language === 'de' ? 'Tastaturkürzel anzeigen' : 'Show keyboard shortcuts'}
         >
-          ⌨️ {language === 'de' ? 'Shortcuts' : 'Shortcuts'}
+          ⌨️ Shortcuts
         </button>
         <button
           onClick={toggleLanguage}
