@@ -92,6 +92,23 @@ class RallyDetector:
         self.bounce_height_decay = 0.95
         self.bounce_interval_decay = 0.85
         self.bounce_entry_ratio = 0.9
+        # P7 boundary quality: the fixed buffers above stay the inner
+        # anchor, but the clip boundary may extend OUTWARD up to these
+        # extra seconds when the ball is actually visible over the table
+        # (never cuts rally content - it only adds footage the buffers
+        # would have missed, e.g. the last flight + bounce after the
+        # final hit). The strip between anchor and cap is scanned with
+        # the ball detector at snap_frame_step granularity.
+        self.snap_window_start = 0.8
+        self.snap_window_end = 0.9
+        self.snap_frame_step = 2
+        # P7 head-strip: pre-serve ball handling (dribbling the ball a
+        # few times before the toss) shows the same shrinking-gaps +
+        # shrinking-loudness pattern as a bounce-out tail - just at the
+        # HEAD of the group. Both filters can be switched off for A/B
+        # measurement (boundary_measurement.py).
+        self.head_strip = True
+        self.boundary_snap = True
         # Highlight heuristics: impact sounds include both the hit and the
         # table bounce (~2 sounds per ball contact), so "many impacts" means
         # roughly 2x the number of hits. The thresholds are deliberately
@@ -569,6 +586,52 @@ class RallyDetector:
                 return times[:start + 1], heights[:start + 1], True
         return times, heights, False
 
+    def _strip_serve_head(
+        self,
+        times: List[float],
+        heights: List[float],
+    ) -> Tuple[List[float], List[float], bool]:
+        """Strip a pre-serve ball-handling pattern from the HEAD of a group.
+
+        Mirror of _strip_bounce_tail: dribbling the ball a few times
+        before the serve toss produces the same shrinking gaps AND
+        shrinking loudness as a bouncing-out tail - followed by the loud
+        first real hit. Without the strip those peaks inflate the rally
+        start (and the impact count). A real rally starts with the serve
+        hit and keeps steady gaps with alternating loudness, so it never
+        matches. The junction to the rest of the group must be a clear
+        rise in loudness (>= 1 / bounce_entry_ratio), the same threshold
+        the tail filter uses symmetrically for its entry drop.
+
+        Returns (times, heights, trimmed).
+        """
+        n = len(times)
+
+        def is_decay_run(end: int) -> bool:
+            """[0..end] shows shrinking gaps AND shrinking loudness."""
+            head_h = heights[:end + 1]
+            if any(
+                head_h[i + 1] > self.bounce_height_decay * head_h[i]
+                for i in range(len(head_h) - 1)
+            ):
+                return False
+            head_t = times[:end + 1]
+            intervals = [head_t[i + 1] - head_t[i] for i in range(len(head_t) - 1)]
+            return all(
+                intervals[i + 1] <= self.bounce_interval_decay * intervals[i]
+                for i in range(len(intervals) - 1)
+            )
+
+        # The run needs at least 3 impacts (2 shrinking gaps), like the
+        # tail filter - otherwise a single quiet table bounce after the
+        # serve hit would already look like a "decaying head".
+        for end in range(n - 2, 1, -1):
+            if not is_decay_run(end):
+                continue
+            if heights[end + 1] > heights[end] / self.bounce_entry_ratio:
+                return times[end + 1:], heights[end + 1:], True
+        return times, heights, False
+
     def _rallies_from_audio_peaks(
         self,
         peak_times: np.ndarray,
@@ -605,9 +668,10 @@ class RallyDetector:
                 heights = [float(peak_heights[idx])]
         groups.append((times, heights))
 
-        # Phase 1: basic gates + bounce filter -> pending groups
+        # Phase 1: basic gates + bounce filter + head-strip -> pending groups
         pending: List[Tuple[List[float], List[float]]] = []
         trimmed_groups = 0
+        head_trimmed_groups = 0
         discarded_groups = 0
         for group_times, group_heights in groups:
             # A serve plus return already gives two impacts. Single peaks are
@@ -615,12 +679,16 @@ class RallyDetector:
             if len(group_times) < 2 or group_times[-1] - group_times[0] < 0.15:
                 continue
 
-            group_times, group_heights, was_trimmed = self._strip_bounce_tail(group_times, group_heights)
-            if was_trimmed:
+            group_times, group_heights, tail_trimmed = self._strip_bounce_tail(group_times, group_heights)
+            head_trimmed = False
+            if self.head_strip:
+                group_times, group_heights, head_trimmed = self._strip_serve_head(group_times, group_heights)
+                head_trimmed_groups += int(head_trimmed)
+            if tail_trimmed or head_trimmed:
                 if len(group_times) < 2 or group_times[-1] - group_times[0] < 0.15:
                     discarded_groups += 1
                     continue
-                trimmed_groups += 1
+                trimmed_groups += int(tail_trimmed)
             pending.append((group_times, group_heights))
 
         # Phase 2: ball validation, parallel ACROSS groups (a group only has
@@ -637,17 +705,33 @@ class RallyDetector:
             collect_positions=True,
         )
 
+        # Phase 2.5: boundary snap (P7) - scan the strips outside the fixed
+        # buffer anchors for ball evidence over the table. Group boundaries
+        # and ball hits from Phase 1/2 stay untouched.
+        snap_list = self._snap_rally_boundaries(
+            video_path,
+            table_points,
+            ball_detector,
+            [(t[0], t[-1]) for t, _h in pending],
+            max_workers=ball_workers,
+            progress_callback=progress_callback,
+        ) if self.boundary_snap else [(None, None)] * len(pending)
+
         # Phase 3: assemble candidates in the original group order
         candidates = []
-        for (group_times, group_heights), (ball_hits, positions) in zip(pending, ball_hits_list):
+        for (group_times, group_heights), (ball_hits, positions), (found_start, found_end) in zip(
+            pending, ball_hits_list, snap_list
+        ):
             if table_points and ball_hits < 2:
                 continue
 
             gate_flag = rally_gate_flag(group_times, positions)
 
-            # Reduced buffer times to avoid artificially long clips
+            # Fixed buffers as inner anchor, extended outward to the
+            # outermost ball evidence (snap); no ball evidence -> buffers.
             start = max(0.0, group_times[0] - self.rally_buffer_start)
             end = group_times[-1] + self.rally_buffer_end
+            start, end = self._apply_boundary_snap(start, end, found_start, found_end)
 
             # Cap at max duration
             if end - start > self.max_rally_duration:
@@ -659,9 +743,10 @@ class RallyDetector:
 
             candidates.append((start, end, score, len(group_times), ball_hits, gate_flag))
 
-        if trimmed_groups or discarded_groups:
+        if trimmed_groups or head_trimmed_groups or discarded_groups:
             print(
-                f"Bounce-Filter: {trimmed_groups} Ballwechsel gekürzt, "
+                f"Bounce-Filter: {trimmed_groups} Enden gekürzt, "
+                f"{head_trimmed_groups} Vor-Serve-Köpfe entfernt, "
                 f"{discarded_groups} Kandidaten verworfen (Ball wurde nur gehalten/geworfen)."
             )
         return candidates
@@ -843,6 +928,218 @@ class RallyDetector:
             else:
                 return before_ok, before, mid_ok, mid, True, frame
         return before_ok, before, mid_ok, mid, False, None
+
+    def _snap_strip_bounds(
+        self,
+        first_peak: float,
+        last_peak: float,
+    ) -> Tuple[float, float, float, float]:
+        """Scan strips for the boundary snap as
+        (start_from, start_to, end_from, end_to).
+
+        Both strips lie strictly OUTSIDE the fixed buffer anchors: the
+        snap only ever ADDS footage the buffers would have missed, it
+        never cuts into the rally itself.
+        """
+        return (
+            max(0.0, first_peak - self.rally_buffer_start - self.snap_window_start),
+            max(0.0, first_peak - self.rally_buffer_start),
+            last_peak + self.rally_buffer_end,
+            last_peak + self.rally_buffer_end + self.snap_window_end,
+        )
+
+    @staticmethod
+    def _apply_boundary_snap(
+        start: float,
+        end: float,
+        found_start: Optional[float],
+        found_end: Optional[float],
+    ) -> Tuple[float, float]:
+        """Apply the ball-anchored boundary snap (outward only).
+
+        found_start/found_end are outermost ball-evidence timestamps from
+        the scan strips; None (no ball seen there) keeps the buffer
+        anchor.
+        """
+        if found_start is not None:
+            start = max(0.0, min(start, found_start))
+        if found_end is not None:
+            end = max(end, found_end)
+        return start, end
+
+    def _snap_rally_boundaries(
+        self,
+        video_path: str,
+        table_points: Optional[List[Tuple[float, float]]],
+        ball_detector,
+        peak_pairs: List[Tuple[float, float]],
+        max_workers: int = 1,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+    ) -> List[Tuple[Optional[float], Optional[float]]]:
+        """Ball-anchored boundary extension (P7) for all candidate groups.
+
+        For every group the strip between the fixed buffer anchor and the
+        snap cap is scanned with the ball detector. Returns per group
+        (found_start, found_end): the outermost timestamps with a ball
+        detection over the table, or None when the strip shows no ball -
+        the fixed buffer anchor stays in that case. Groups are scanned in
+        parallel like _validate_ball_hits (one VideoCapture per worker).
+        """
+        n = len(peak_pairs)
+        if n == 0:
+            return []
+        if not table_points or len(table_points) != 4:
+            return [(None, None)] * n
+
+        if ball_detector is None:
+            ball_detector = create_ball_detector()
+
+        results: List[Tuple[Optional[float], Optional[float]]] = [(None, None)] * n
+        total_done = [0]
+        lock = threading.Lock()
+
+        def report_done() -> None:
+            with lock:
+                total_done[0] += 1
+                done = total_done[0]
+            if progress_callback:
+                progress_callback(
+                    62 + min(done / max(n, 1), 1.0) * 3,
+                    f"Rally-Grenzen: {done}/{n}",
+                )
+
+        workers = max(1, min(max_workers, n))
+        if workers == 1:
+            release, scan = self._snap_scanner(video_path, table_points, ball_detector)
+            if scan is None:
+                return results
+            try:
+                for i in range(n):
+                    results[i] = scan(*peak_pairs[i])
+                    report_done()
+            finally:
+                release()
+            return results
+
+        index_queue: "queue.Queue[int]" = queue.Queue()
+        for i in range(n):
+            index_queue.put(i)
+
+        def worker() -> None:
+            release, scan = self._snap_scanner(video_path, table_points, ball_detector)
+            if scan is None:
+                return
+            try:
+                while True:
+                    try:
+                        i = index_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    results[i] = scan(*peak_pairs[i])
+                    report_done()
+            finally:
+                release()
+
+        threads = [threading.Thread(target=worker) for _ in range(workers)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return results
+
+    def _snap_scanner(
+        self,
+        video_path: str,
+        table_points: List[Tuple[float, float]],
+        ball_detector=None,
+    ) -> Tuple[Optional[Callable[[], None]], Optional[Callable[[float, float], Tuple[Optional[float], Optional[float]]]]]:
+        """Create a reusable boundary scanner with its own VideoCapture."""
+        if ball_detector is None:
+            ball_detector = create_ball_detector()
+
+        cap = cv2.VideoCapture(video_path)
+        if not cap.isOpened():
+            return None, None
+
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+        # Same display-orientation handling as _ball_scanner: the table
+        # calibration lives in browser (display) coordinates.
+        rotation = get_display_rotation(video_path)
+        mask_w, mask_h = (height, width) if rotation in (90, 270) else (width, height)
+        polygon = np.array(
+            [[int(x * mask_w), int(y * mask_h)] for x, y in table_points],
+            dtype=np.int32,
+        )
+        # The boundary anchor must follow the ball in FLIGHT, so the mask
+        # always includes the airspace above the table (at least play zone
+        # 1.0) - regardless of TTLAB_PLAY_ZONE. The plate-only mask is the
+        # rally DISCRIMINATOR for ball validation; for boundary anchoring
+        # it would only ever see the bounce points.
+        mask = np.zeros((mask_h, mask_w), dtype=np.uint8)
+        cv2.fillPoly(mask, [play_zone_polygon(polygon, max(self.play_zone_factor, 1.0))], 255)
+
+        def scan(first_peak: float, last_peak: float) -> Tuple[Optional[float], Optional[float]]:
+            start_from, start_to, end_from, end_to = self._snap_strip_bounds(first_peak, last_peak)
+            _first, found_start = self._scan_ball_window(cap, rotation, start_from, start_to, ball_detector, mask)
+            found_end, _last = self._scan_ball_window(cap, rotation, end_from, end_to, ball_detector, mask)
+            return found_start, found_end
+
+        def release() -> None:
+            cap.release()
+
+        return release, scan
+
+    def _scan_ball_window(
+        self,
+        cap: "cv2.VideoCapture",
+        rotation: int,
+        t_from: float,
+        t_to: float,
+        ball_detector,
+        mask: np.ndarray,
+    ) -> Tuple[Optional[float], Optional[float]]:
+        """Scan [t_from, t_to] at snap_frame_step granularity for ball
+        detections inside the mask.
+
+        Returns (first_hit, last_hit): the earliest and latest tested
+        timestamp with a ball detection, or None. Frames are read
+        sequentially (one seek) and handed to the detector as
+        before/mid/after triples, exactly like the peak validation.
+        """
+        t_from = max(0.0, t_from)
+        if t_to <= t_from:
+            return None, None
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        if not fps or fps <= 0:
+            return None, None
+
+        cap.set(cv2.CAP_PROP_POS_MSEC, t_from * 1000)
+        first_hit = last_hit = None
+        before = mid = None
+        t_mid: Optional[float] = None
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+            frame = rotate_frame(frame, rotation)
+            if before is not None and mid is not None:
+                hit, _center = ball_detector.is_ball_candidate_pos(before, mid, frame, mask)
+                if hit:
+                    if first_hit is None:
+                        first_hit = t_mid
+                    last_hit = t_mid
+            before = mid
+            mid = frame
+            t_mid = t
+            if t > t_to:
+                break
+            for _ in range(self.snap_frame_step - 1):
+                if not cap.grab():
+                    return first_hit, last_hit
+        return first_hit, last_hit
 
     def _resample_motion(self, motion_scores: np.ndarray, fps: float, target_times: np.ndarray) -> np.ndarray:
         motion_times = np.arange(len(motion_scores)) / fps
