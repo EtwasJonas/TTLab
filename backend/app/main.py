@@ -1,7 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -113,9 +112,6 @@ os.makedirs(VIDEO_STORAGE_PATH, exist_ok=True)
 os.makedirs(CLIP_STORAGE_PATH, exist_ok=True)
 os.makedirs(labeling.DATASETS_PATH, exist_ok=True)
 
-app.mount("/clips", StaticFiles(directory=CLIP_STORAGE_PATH), name="clips")
-app.mount("/videos", StaticFiles(directory=VIDEO_STORAGE_PATH), name="videos")
-
 
 @app.post("/api/upload", response_model=UploadResponse)
 async def upload_video(file: UploadFile = File(...)):
@@ -219,7 +215,7 @@ def process_match_background_sync(match_id: int, mode: str = "background"):
 
             processor = VideoProcessor(CLIP_STORAGE_PATH)
             
-            video_info = processor.get_video_info(match.file_path)
+            video_info = await asyncio.to_thread(processor.get_video_info, match.file_path)
             async with async_session_maker() as db:
                 result = await db.execute(select(Match).where(Match.id == match_id))
                 current = result.scalar_one_or_none()
@@ -295,21 +291,12 @@ async def get_matches(db: AsyncSession = Depends(get_db)):
 
 @app.get("/api/matches/{match_id}", response_model=MatchResponse)
 async def get_match(match_id: int, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Match).where(Match.id == match_id))
-    match = result.scalar_one_or_none()
-    
-    if not match:
-        raise HTTPException(status_code=404, detail="Match nicht gefunden")
-    
-    return match
+    return await _get_match_or_404(match_id, db)
 
 
 @app.patch("/api/matches/{match_id}", response_model=MatchResponse)
 async def update_match(match_id: int, payload: MatchUpdate, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Match).where(Match.id == match_id))
-    match = result.scalar_one_or_none()
-    if not match:
-        raise HTTPException(status_code=404, detail="Match nicht gefunden")
+    match = await _get_match_or_404(match_id, db)
 
     if payload.result not in {None, "win", "loss", "draw", "unknown"}:
         raise HTTPException(status_code=400, detail="Ungültiges Ergebnis")
@@ -373,25 +360,7 @@ async def _export_match_video(
     fast: bool,
 ) -> FileResponse:
     """Shared implementation for the highlights/all-rallies video export."""
-    match = (await db.execute(select(Match).where(Match.id == match_id))).scalar_one_or_none()
-    if not match:
-        raise HTTPException(status_code=404, detail="Match nicht gefunden")
-
-    query = select(Rally).where(
-        Rally.match_id == match_id,
-        Rally.clip_filename.isnot(None),
-    )
-    if highlights_only:
-        # Mirror the frontend isMarked logic (user_marked_highlight ||
-        # is_highlight) so every rally shown as highlight is exported.
-        query = query.where(or_(Rally.is_highlight == True, Rally.user_marked_highlight == True))
-    rallies = (await db.execute(query.order_by(Rally.start_time))).scalars().all()
-
-    if not rallies:
-        raise HTTPException(
-            status_code=404,
-            detail="Keine Highlights verfügbar" if highlights_only else "Keine Clips verfügbar",
-        )
+    match, rallies = await _collect_rally_clips(match_id, db, highlights_only)
 
     prefix = "highlights" if highlights_only else "all_rallies"
     output_filename = f"{prefix}_{match_id}.mp4"
@@ -405,7 +374,7 @@ async def _export_match_video(
             f.write(f"file '{clip_path}'\n")
 
     try:
-        _run_ffmpeg_concat(list_file, output_path, fast)
+        await asyncio.to_thread(_run_ffmpeg_concat, list_file, output_path, fast)
     except subprocess.CalledProcessError as e:
         raise HTTPException(status_code=500, detail=f"FFmpeg error: {e.stderr}")
     finally:
@@ -443,9 +412,7 @@ async def _collect_rally_clips(
     highlights_only: bool,
 ) -> Tuple[Match, List[Rally]]:
     """Shared implementation for the clip URL listing endpoints."""
-    match = (await db.execute(select(Match).where(Match.id == match_id))).scalar_one_or_none()
-    if not match:
-        raise HTTPException(status_code=404, detail="Match nicht gefunden")
+    match = await _get_match_or_404(match_id, db)
 
     query = select(Rally).where(
         Rally.match_id == match_id,
@@ -496,11 +463,7 @@ async def start_analysis(match_id: int, mode: str = "background", db: AsyncSessi
     if mode not in {"background", "performance"}:
         raise HTTPException(status_code=400, detail="Ungültiger Analyse-Modus")
 
-    result = await db.execute(select(Match).where(Match.id == match_id))
-    match = result.scalar_one_or_none()
-    
-    if not match:
-        raise HTTPException(status_code=404, detail="Match nicht gefunden")
+    match = await _get_match_or_404(match_id, db)
     
     if match.status in ["processing", "completed"]:
         return {"message": "Analyse läuft bereits oder ist abgeschlossen"}
@@ -527,10 +490,7 @@ async def reevaluate_highlights(match_id: int, db: AsyncSession = Depends(get_db
     (user_marked_highlight) are never touched and always keep the rally
     a highlight, so re-evaluation can never drop them from exports.
     """
-    result = await db.execute(select(Match).where(Match.id == match_id))
-    match = result.scalar_one_or_none()
-    if not match:
-        raise HTTPException(status_code=404, detail="Match nicht gefunden")
+    match = await _get_match_or_404(match_id, db)
 
     rally_result = await db.execute(
         select(Rally).where(Rally.match_id == match_id).order_by(Rally.start_time)
@@ -569,11 +529,7 @@ async def reevaluate_highlights(match_id: int, db: AsyncSession = Depends(get_db
 
 @app.get("/api/matches/{match_id}/rallies", response_model=RallyDetectionResponse)
 async def get_match_rallies(match_id: int, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Match).where(Match.id == match_id))
-    match = result.scalar_one_or_none()
-    
-    if not match:
-        raise HTTPException(status_code=404, detail="Match nicht gefunden")
+    match = await _get_match_or_404(match_id, db)
 
     rally_result = await db.execute(
         select(Rally)
@@ -591,11 +547,7 @@ async def get_match_rallies(match_id: int, db: AsyncSession = Depends(get_db)):
 
 @app.get("/api/matches/{match_id}/status", response_model=ProcessingStatus)
 async def get_processing_status(match_id: int, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Match).where(Match.id == match_id))
-    match = result.scalar_one_or_none()
-    
-    if not match:
-        raise HTTPException(status_code=404, detail="Match nicht gefunden")
+    match = await _get_match_or_404(match_id, db)
 
     count_result = await db.execute(
         select(func.count()).select_from(Rally).where(Rally.match_id == match_id)
@@ -656,18 +608,20 @@ async def delete_match(match_id: int, db: AsyncSession = Depends(get_db)):
                 time.sleep(0.5)
 
     try:
-        if match.file_path and os.path.exists(match.file_path):
-            _remove_with_retry(match.file_path)
-
         rally_result = await db.execute(
             select(Rally).where(Rally.match_id == match_id)
         )
         rallies = rally_result.scalars().all()
 
-        for rally in rallies:
-            if rally.clip_path and os.path.exists(rally.clip_path):
-                labeling._readers.close_video(rally.clip_path)
-                _remove_with_retry(rally.clip_path)
+        def _remove_all_files() -> None:
+            if match.file_path and os.path.exists(match.file_path):
+                _remove_with_retry(match.file_path)
+            for rally in rallies:
+                if rally.clip_path and os.path.exists(rally.clip_path):
+                    labeling._readers.close_video(rally.clip_path)
+                    _remove_with_retry(rally.clip_path)
+
+        await asyncio.to_thread(_remove_all_files)
     except PermissionError:
         raise HTTPException(
             status_code=409,
@@ -757,14 +711,14 @@ async def get_match_frame(
 @app.get("/api/labeling/datasets")
 async def list_labeling_datasets():
     """All datasets with frame statistics (dataset picker in the labeling UI)."""
-    return labeling.list_datasets()
+    return await asyncio.to_thread(labeling.list_datasets)
 
 
 @app.post("/api/labeling/datasets", status_code=201)
 async def create_labeling_dataset(payload: DatasetCreate):
     """Create a new, empty dataset for ball annotations."""
     try:
-        stats = labeling.create_dataset(payload.name)
+        stats = await asyncio.to_thread(labeling.create_dataset, payload.name)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return stats
@@ -774,7 +728,7 @@ async def create_labeling_dataset(payload: DatasetCreate):
 async def get_labeling_annotations(dataset: str):
     """All labeled frames of a dataset, ordered by match and frame index."""
     try:
-        return labeling.get_annotations(dataset)
+        return await asyncio.to_thread(labeling.get_annotations, dataset)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 

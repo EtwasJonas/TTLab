@@ -3,10 +3,8 @@
 Erkennt reine Ball-Behandlung (Hüpfen/Drosseln vor dem Aufschlag, Ball über
 den Tisch werfen) über die ML-Ballpositionen: echte Rallys bewegen den Ball
 über den ganzen Tisch, Handling hält ihn lokal. thresholds aus der
-Ground-Truth-Messung (Matches 2/5/7, siehe PROJEKTUEBERGABE).
+Ground-Truth-Messung (Matches 2/5/7, siehe HANDOVER.md).
 """
-import pytest
-
 from app.ball_detector import HeuristicBallDetector
 from app.rally_detection import RallyDetector, rally_gate_flag
 

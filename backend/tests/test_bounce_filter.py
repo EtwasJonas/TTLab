@@ -9,14 +9,7 @@ Muster:
 - Echte Rally: gleichbleibende Abstände, alternierende Lautstärke
   (Schlag laut, Platten-Bounce leise) -> wird nie beschnitten.
 """
-import pytest
-
 from app.rally_detection import RallyDetector
-
-
-@pytest.fixture
-def detector():
-    return RallyDetector()
 
 
 def check_unchanged(detector, times, heights):

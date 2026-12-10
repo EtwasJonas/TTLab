@@ -3,11 +3,6 @@ import pytest
 from app.rally_detection import RallyDetector
 
 
-@pytest.fixture
-def detector():
-    return RallyDetector()
-
-
 class TestClassifyHighlight:
     def test_exactly_min_duration_is_highlight(self, detector):
         is_hl, score = detector.classify_highlight(duration=10.0, impact_count=5, score=0.5, max_score=1.0)

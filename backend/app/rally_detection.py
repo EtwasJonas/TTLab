@@ -2,14 +2,14 @@ import cv2
 import numpy as np
 import librosa
 from scipy import signal
-from typing import Callable, List, Tuple, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 import os
 import queue
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from app.ball_detector import HeuristicBallDetector, create_ball_detector
+from app.ball_detector import create_ball_detector
 from app.video_processor import get_display_rotation, rotate_frame
 
 
@@ -47,7 +47,7 @@ def rally_gate_flag(
     """True if an impact group looks like pure ball handling, not a rally.
 
     Signals from the group-level ground-truth sweep (matches 2/7, 169
-    accepted / 49 rejected groups, see PROJEKTUEBERGABE "Rally-Gate"):
+    accepted / 49 rejected groups, see HANDOVER.md "Rally gate"):
     a real rally moves the ball across the table (wide x spread of the
     validated ball positions), while hopping, throwing and pre-serve
     dribbling keep the ball local. Groups with NO detected ball position
@@ -78,16 +78,11 @@ def rally_gate_flag(
 
 
 class RallyDetector:
-    def __init__(self, motion_threshold: float = 15.0, audio_threshold: float = 0.3):
-        self.motion_threshold = motion_threshold
-        self.audio_threshold = audio_threshold
+    def __init__(self):
         self.min_rally_duration = 2.5  # Reduced from 3.5 to catch shorter rallies
-        self.min_pause_duration = 0.7
         self.rally_buffer_start = 0.8  # Reduced from 1.2
         self.rally_buffer_end = 0.3  # Reduced from 0.5
         self.max_rally_duration = 12.0  # Reduced from 15.0
-        self.min_impact_count = 3  # Reduced from 4
-        self.serve_detection_window = 2.0  # Window for serve detection
         self.table_roi_weight = 0.8  # Weight for table ROI in motion detection
         self.group_gap = 1.25  # Max gap between impacts within one rally
         # A freely bouncing ball (picked up and thrown over the table, or
@@ -108,15 +103,10 @@ class RallyDetector:
         self.highlight_min_duration = 10.0
         self.highlight_min_impacts = 24
         self.highlight_score_ratio = 0.9
-        # How the ball validation reads frames at a peak time: "single"
-        # seeks once and reads forward (fast), "triple" seeks three times
-        # (previous behaviour). Kept switchable so the equivalence test can
-        # fall back to "triple" if frame selection ever differs.
-        self.ball_seek_mode = "single"
         # V0.6 play zone: how far the ball-validation mask extends above the
         # table surface, in table heights (TTLAB_PLAY_ZONE, default 0.0 =
         # table plate only = bit-identical V0.5 behaviour). The value is
-        # validated against the user's ground truth - see PROJEKTUEBERGABE.
+        # validated against the user's ground truth - see HANDOVER.md.
         self.play_zone_factor = max(0.0, min(3.0, float(os.getenv("TTLAB_PLAY_ZONE", "0.0"))))
         # V0.6 rally gate (TTLAB_RALLY_GATE, default "review"): impact groups
         # that look like pure ball handling (hopping/throwing, no real rally)
@@ -802,10 +792,7 @@ class RallyDetector:
             hits = 0
             positions: List[Tuple[float, float]] = []
             for timestamp in peak_times:
-                if self.ball_seek_mode == "single":
-                    before_ok, before, mid_ok, mid, after_ok, after = self._read_peak_frames_single(cap, timestamp)
-                else:
-                    before_ok, before, mid_ok, mid, after_ok, after = self._read_peak_frames_triple(cap, timestamp)
+                before_ok, before, mid_ok, mid, after_ok, after = self._read_peak_frames_single(cap, timestamp)
                 if not before_ok or not after_ok:
                     continue
                 before = rotate_frame(before, rotation)
@@ -826,19 +813,6 @@ class RallyDetector:
             cap.release()
 
         return release, scan
-
-    def _read_peak_frames_triple(
-        self,
-        cap: "cv2.VideoCapture",
-        timestamp: float,
-    ) -> Tuple[bool, Optional[np.ndarray], bool, Optional[np.ndarray], bool, Optional[np.ndarray]]:
-        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, timestamp - 0.1) * 1000)
-        before_ok, before = cap.read()
-        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, timestamp - 0.02) * 1000)
-        mid_ok, mid = cap.read()
-        cap.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000)
-        after_ok, after = cap.read()
-        return before_ok, before, mid_ok, mid, after_ok, after
 
     def _read_peak_frames_single(
         self,
@@ -870,20 +844,6 @@ class RallyDetector:
                 return before_ok, before, mid_ok, mid, True, frame
         return before_ok, before, mid_ok, mid, False, None
 
-    def _is_ball_candidate(
-        self,
-        before: np.ndarray,
-        mid: np.ndarray,
-        after: np.ndarray,
-        mask: np.ndarray,
-    ) -> bool:
-        """Backward-compatible delegate to the heuristic ball detector.
-
-        The logic itself now lives in ball_detector.HeuristicBallDetector
-        (V0.6 Phase 2) so heuristic and ML detection share one interface.
-        """
-        return HeuristicBallDetector().is_ball_candidate(before, mid, after, mask)
-
     def _resample_motion(self, motion_scores: np.ndarray, fps: float, target_times: np.ndarray) -> np.ndarray:
         motion_times = np.arange(len(motion_scores)) / fps
         motion_resampled = np.interp(target_times, motion_times, motion_scores)
@@ -911,7 +871,7 @@ class RallyDetector:
         self,
         scores: np.ndarray,
         time_resolution: float,
-    ) -> List[Tuple[float, float, float]]:
+    ) -> List[Tuple[float, float, float, int]]:
         if len(scores) < 15:
             return []
 

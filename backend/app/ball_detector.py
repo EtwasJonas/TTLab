@@ -30,8 +30,6 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from app.video_processor import get_display_rotation
-
 # Search path for ONNX models. ABSOLUTE, derived from this file's location
 # (backend/app -> project root/data/models) so the model is found no matter
 # which working directory the server process was started from - a relative
@@ -110,7 +108,6 @@ class MLBallDetector:
         if not os.path.isfile(model_path):
             raise FileNotFoundError(f"Modell nicht gefunden: {model_path}")
 
-        self.model_path = model_path
         self.confidence = confidence
         self.model_version = os.path.splitext(os.path.basename(model_path))[0]
 

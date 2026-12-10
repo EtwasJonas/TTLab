@@ -10,6 +10,8 @@ load_dotenv()
 # Projektstamm/data), damit der Server nicht vom Arbeitsverzeichnis des
 # Prozesses abhaengt. .env kann weiterhin ueberschreiben.
 _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+# SQLite kann die Datei nicht anlegen, wenn der Ordner fehlt (frischer Checkout).
+os.makedirs(os.path.join(_PROJECT_ROOT, "data", "db"), exist_ok=True)
 _DEFAULT_DB = "sqlite+aiosqlite:///" + os.path.join(_PROJECT_ROOT, "data", "db", "ttlab.db").replace("\\", "/")
 
 DATABASE_URL = os.getenv("DATABASE_URL", _DEFAULT_DB)

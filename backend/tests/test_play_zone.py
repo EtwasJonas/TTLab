@@ -7,7 +7,6 @@ mit einer nach oben verschobenen Kopie - das folgt der Perspektive des
 Tisches und verbreitert die Zone nicht über die Tischkanten hinaus.
 """
 import numpy as np
-import pytest
 
 from app.rally_detection import play_zone_polygon
 

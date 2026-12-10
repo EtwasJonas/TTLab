@@ -188,7 +188,7 @@ def get_frame_jpeg(video_path: str, frame_index: int, max_width: int = DISPLAY_M
     with _frame_cache_lock:
         cached = _frame_cache.get(key)
         if cached is not None:
-            # Move to end = "most recently used" for the popitem below.
+            # Move to end = "most recently used" for the eviction below.
             _frame_cache[key] = _frame_cache.pop(key)
             return cached
 
@@ -207,7 +207,8 @@ def get_frame_jpeg(video_path: str, frame_index: int, max_width: int = DISPLAY_M
     with _frame_cache_lock:
         _frame_cache[key] = jpeg
         while len(_frame_cache) > FRAME_CACHE_SIZE:
-            _frame_cache.popitem(last=False)
+            oldest = next(iter(_frame_cache))
+            del _frame_cache[oldest]
     return jpeg
 
 

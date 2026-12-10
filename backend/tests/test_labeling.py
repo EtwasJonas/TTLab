@@ -199,3 +199,25 @@ class TestDatasetStats:
         assert stats["frames_with_ball"] == 2
         assert stats["frames_without_ball"] == 1
         assert stats["exported"] is False
+
+
+class TestFrameCache:
+    def test_eviction_beyond_cache_size(self, monkeypatch):
+        # Regression: der Plain-Dict-Cache durfte kein popitem(last=False)
+        # rufen (TypeError ab 101 Einträgen – /frame endete dann dauerhaft auf 500).
+        import numpy as np
+
+        monkeypatch.setattr(
+            labeling._readers,
+            "read_frame",
+            lambda path, index: np.zeros((4, 4, 3), dtype=np.uint8),
+        )
+        labeling._frame_cache.clear()
+        try:
+            for i in range(labeling.FRAME_CACHE_SIZE + 1):
+                labeling.get_frame_jpeg(f"fake_{i}.mp4", 0)
+            assert len(labeling._frame_cache) == labeling.FRAME_CACHE_SIZE
+            # Ausgeräumter Eintrag muss erneut dekodierbar sein (Cache-Miss).
+            assert labeling.get_frame_jpeg("fake_0.mp4", 0)
+        finally:
+            labeling._frame_cache.clear()

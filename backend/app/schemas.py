@@ -8,10 +8,6 @@ class MatchBase(BaseModel):
     original_filename: str
 
 
-class MatchCreate(MatchBase):
-    pass
-
-
 class MatchResponse(MatchBase):
     id: int
     duration: Optional[float] = None
@@ -50,15 +46,10 @@ class RallyBase(BaseModel):
     duration: float
 
 
-class RallyCreate(RallyBase):
-    match_id: int
-
-
 class RallyResponse(RallyBase):
     id: int
     match_id: int
     clip_filename: Optional[str] = None
-    clip_path: Optional[str] = None
     is_highlight: bool = False
     highlight_score: float = 0.0
     validation_status: str = "accepted"
