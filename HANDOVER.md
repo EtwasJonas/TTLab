@@ -185,38 +185,107 @@ the rules without re-analysis.
 
 Status quo: ML + plate, F1 0.821 on match 2, gate in `review` mode. The remaining error mass is
 false positives (ball handling that looks like a rally) and missed/short rallies in bad light.
+
+**Mode policy (user decision 10.12.2026):** audio and visuals are BOTH first-class by default —
+audio is cheap and precise when the recording is healthy. What is missing is an *audio-quality
+assessment*: the program must detect when the audio is bad or misleading (tournament recordings:
+ambience, no close mic, speech) and then use **visuals only**. The ball-trajectory path is the
+automatic fallback for that case — and doubles as the boundary-precision upgrade for all videos.
+
 Ordered by expected value; **every change must go through the bit-identity workflow
 (`backend/tests/phase2_verification/README.md`) and be measured against the ground truth.**
+
+Research basis (10.12.2026, checked via Exa):
+- Sound-based bounce detection in table tennis ([arXiv 2409.11760](https://arxiv.org/html/2409.11760)):
+  table-bounce energy ≈ 11 kHz; 10 kHz Butterworth high-pass + energy peaks vs. a decaying
+  moving-average threshold → onset accuracy 0.09–0.2 ms, precision 0.98 even with speech overlaid;
+  small CNN on 15 ms mel windows, F1 0.96–0.97, 4.2 ms inference on CPU.
+- Tennis events from acoustics (IBM, [MMSports '19](https://doi.org/10.1145/3347318.3355520)):
+  MFCC + CNN event classifier (atomic events F1 92.4 %), point boundaries predicted from
+  event-confidence trends (~80 % P/R) — boundaries come from events, not fixed offsets.
+- [TTNet (CVPRW '20)](https://doi.org/10.1109/cvprw50498.2020.00450): two-stage global/local ball
+  localization (2 px RMSE), event spotting 97 % at 120 fps; events are labeled as smooth sin²
+  targets (±4 frames) because a fast event cannot be pinned to a single frame.
+- TrackNet family ([V1](https://arxiv.org/abs/1907.03698),
+  [V3](https://doi.org/10.1145/3595916.3626370), V6 doi 10.1145/3805622.3810690): heatmap ball
+  tracking for racket sports; TrackNetV3 F1 98.56 % (badminton) vs. YOLOv7 68 % on the same data —
+  plain detection struggles with fast, tiny, blurred balls; **BlurBall** is a table-tennis tracking
+  dataset with 62 % blurred frames (used by TrackNetV6).
+- Classical multi-view TT umpiring (Miles-Board et al., [Open University](https://oro.open.ac.uk/88642/9/88642final.pdf)):
+  second-order motion model predicts the ball position → ROI ≈ 2× ball diameter → segmentation +
+  feature-based detection inside the ROI. Robot-TT tracking rejects observations > 3σ from the
+  Kalman prediction ([arXiv 1908.07332](https://arxiv.org/pdf/1908.07332)).
+- [BDTA (2023)](https://doi.org/10.3233/JIFS-224300): event classification from trajectory math
+  (velocity-direction change + table-region conditions); ball detection P 97.8.
+- [RiRTAD (2025)](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=5669026) + Fine-Grained
+  Table Tennis dataset: end-to-end rally + intra-rally action detection (long-term path).
+- [SuperFlux (Böck/Widmer, DAFx '13)](https://www.dafx.de/paper-archive/2013/papers/09.dafx2013_submission_12.pdf):
+  maximum-filtered spectral flux with µ-offset frame difference — up to 60 % fewer false onsets on
+  vibrato-like material; reference implementation `github.com/CPJKU/SuperFlux`.
 
 - **P0 – Expand the ground truth first.** Only matches 2/5/7 are measured; match 5 is tiny
   (16 rallies). Label rally time windows for 3–5 more matches (cheap — only start/end times, no
   frame labels). Without this, every other change is measured on too little data.
-- **P1 – Ball-position continuity between consecutive peaks.** Today each peak is validated
-  independently; the gate only uses aggregate stats (x-range, presence rate). A real rally implies
-  the ball travels: between consecutive impacts the ball should cross the table (opposite halves
-  or monotone x-trend). Sample the ball position mid-flight (t_i + ~0.15 s) in `_ball_scanner` and
-  require the trend for a majority of consecutive peak pairs. Strongest structural discriminator
-  against dribbling/throwing garbage; start as a `review`-only flag (gate style) and measure.
-- **P2 – ML confidence weighting per peak.** `MLBallDetector` returns confidences; use them
+- **P1 – Boundary metrics in the harness.** Today only rally presence (F1) is measured — boundary
+  quality is invisible. Add mean boundary offset + IoU vs. the ground-truth windows to
+  `playzone_measurement.py`. Cheap; do it together with P0, otherwise "better boundaries" stays
+  unfalsifiable.
+- **P2 – Audio-health assessment → automatic mode selection.** THE user requirement (10.12.2026):
+  audio stays primary when healthy; on bad audio the program must fall back to visuals-only.
+  Compute cheap per-video metrics on the audio track: energy share in the impact band, peak
+  rate/regularity vs. plausible rally cadence, SNR estimate, clipping ratio, speech-band dominance.
+  Output `audio_quality = good | degraded | bad`; `bad` → skip audio peak grouping and use the
+  visual path (P3); `degraded` → keep audio but lower its weight. Surface the decision in the
+  analysis status/log. No ML needed for v1.
+- **P3 – Visual-only fallback path (ball trajectory).** Per-frame ball detection **only inside
+  candidate windows** (±2 s around motion/audio candidate groups ≈ 150 s of a 15-min match; fully
+  visual variant: around motion segments). ROI gating à la the classical umpiring framework
+  (ROI ≈ 2× ball diameter around a second-order-motion/Kalman prediction, enlarge on miss, reject
+  detections > 3σ from the prediction) keeps CPU cost sane (~30 ms/frame YOLOv8n onnxruntime →
+  +5–10 min per match for the windowed variant). From the trajectory: rally assembly, `impact_count`
+  via velocity-direction changes (BDTA), boundaries = first/last frame the ball is visible over the
+  table (TTNet anchors events on temporal context, not single frames). This path makes the program
+  robust against bad audio AND lifts boundary precision for all videos. Run automatically when P2
+  says `bad`; also usable as an opt-in quality mode.
+- **P4 – Ball-position continuity between consecutive peaks.** Cheaper intermediate before P3:
+  today each peak is validated independently; the gate only uses aggregate stats. A real rally
+  implies the ball travels: sample the ball position mid-flight (t_i + ~0.15 s) in `_ball_scanner`
+  and require opposite halves / monotone x-trend for a majority of consecutive peak pairs.
+  Strongest structural discriminator against dribbling/throwing garbage; start as a `review`-only
+  flag (gate style) and measure.
+- **P5 – ML confidence weighting per peak.** `MLBallDetector` returns confidences; use them
   (drop peaks below a threshold before grouping, or weight the group score). Directly attacks the
   bad-light problem: low-confidence detections stop creating fake groups. Small change, measurable
   with the existing harness.
-- **P3 – Long-rally handling.** Rallies are truncated at 12 s (`max_rally_duration`); the tail of
+- **P6 – Long-rally handling.** Rallies are truncated at 12 s (`max_rally_duration`); the tail of
   a real 20 s rally is silently lost. Raise the cap (~20–25 s) or split long groups at internal
   pauses; also consider a gap tolerance that grows with an established rally (one lost peak splits
   real rallies today, `group_gap=1.25` fixed).
-- **P4 – Band-passed audio onset.** Peak picking runs on the full-band onset envelope; speech and
-  ambience create peaks. Table impacts live in roughly 1–4 kHz — filter the onset envelope
-  (`librosa` supports band limits) before `find_peaks` for cleaner groups and less gate load.
-- **P5 – Re-measure the play zone with ML + confidence weighting.** Zone 1.0 already reaches
-  R 0.938; its precision loss (0.746) might be recovered by P2, which would make the zone the best
-  variant. Rerun `playzone_measurement.py` with the ML detector after P2.
-- **P6 – Model generation 2.** Label more/diverse frames (fast balls, bad light — exactly the
-  current recall gaps), retrain. Highest long-term leverage, also for P2/P5 quality.
-- **P7 – Rally-gate refinements** (already noted in V0.6): ball velocity/direction between frames,
+- **P7 – Boundary snapping + head-strip.** Run the ball detector at the candidate start/end frames
+  and pull the boundaries to the outermost frame with the ball over the table — the fixed buffers
+  (`rally_buffer_start=0.8`/`rally_buffer_end=0.3`, plus clip-buffer tuning) become the fallback,
+  not the primary anchor. Head-strip mirrors `_strip_bounce_tail`: serve toss / ball handling
+  before the first real hit currently inflates the start.
+- **P8 – Audio stage upgrade (when audio is used).** Band-limit the onset envelope to the impact
+  band (`librosa` supports band limits) or 10 kHz Butterworth high-pass; replace the global 75th
+  percentile with a decaying moving-average threshold; optional SuperFlux max-filter. Cleaner
+  groups, less gate load — and the same metrics feed P2's health assessment.
+- **P9 – Re-measure the play zone with ML + confidence weighting.** Zone 1.0 already reaches
+  R 0.938; its precision loss (0.746) might be recovered by P5, which would make the zone the best
+  variant. Rerun `playzone_measurement.py` with the ML detector after P5.
+- **P10 – Model generation 2; heatmap tracking head.** Label more/diverse frames (fast balls, bad
+  light, motion blur — exactly the current recall gaps), retrain. Later: a TrackNet-style heatmap
+  regression head for the trajectory path (V3: F1 98.56 vs. YOLOv7 68 on fast tiny balls; BlurBall
+  shows 62 % blurred frames in TT). Highest long-term leverage.
+- **P11 – Rally-gate refinements** (already noted in V0.6): ball velocity/direction between frames,
   cadence analysis; sweep raw data is cached (`%TEMP%\ttlab_evaluate_cache\group_data.json`).
-- **P8 – Clip-buffer tuning** (`rally_buffer_start=0.8`/`rally_buffer_end=0.3`) if the open user
-  verification confirms "clips too short".
+- **P12 – End-to-end rally/intra-rally detection (long-term).** RiRTAD-style temporal action
+  detection or TTNet-style event spotting on our own data; needs FTT-scale labeled data. Only if
+  P2–P10 plateau.
+- **P13 – Audio peak classifier CNN (optional).** Small CNN on 15–30 ms mel windows separating
+  table hits from toss/handling/ambience (IBM tennis pattern); would replace the statistical gate
+  Rule A. Only worth it if audio stays the primary candidate source after P2/P8 and labels exist
+  (labeling tool).
 
 ---
 
@@ -224,7 +293,7 @@ Ordered by expected value; **every change must go through the bit-identity workf
 
 | Horizon | Items |
 |---|---|
-| Next | Open user verification (§ 5); rally-quality items from § 6 (P0/P2 are the cheapest wins) |
+| Next | Open user verification (§ 5); rally-quality items from § 6 (P0/P1 measurement first, then P4/P5 cheap wins; P2 audio-health + P3 visual fallback = user priority) |
 | Mid-term | V0.7 shot classification (forehand/backhand, topspin/slice), PostgreSQL + Alembic, WebSocket progress |
 | Long-term | V0.9 one-file desktop app (`next build` with `output: 'export'` served by FastAPI + PyInstaller + bundled FFmpeg — deliberately last, dependencies still moving); multi-camera, 3D trajectory, cloud sync, mobile |
 
