@@ -8,7 +8,7 @@
 
 </div>
 
-[![Version](https://img.shields.io/badge/Version-0.5.0-blue)](https://github.com/yourusername/ttlab/releases)
+[![Version](https://img.shields.io/badge/Version-0.6.0-blue)](https://github.com/yourusername/ttlab/releases)
 [![License](https://img.shields.io/badge/License-Proprietary-red)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.13+-green)](https://python.org)
 [![Next.js](https://img.shields.io/badge/Next.js-19-black)](https://nextjs.org)
@@ -130,7 +130,7 @@ Use the language toggle in the top-right corner to switch between German and Eng
 | V0.3 | Released | Table Calibration, Rally Validation, 100ms Navigation |
 | V0.4 | Released | Dual-Mode Video Export (Fast/Compatible) |
 | V0.5 | Released | Parallel Analysis (2 modes), Bounce Filter, Auto-Highlights, Shortcuts, UX |
-| V0.6 | Planned | Trained YOLOv8n Ball Tracking, Labeling Tool |
+| V0.6 | Released | ML Ball Detection (YOLOv8n, ONNX), Labeling Tool, Rally Gate (Review Flow) |
 | V0.7 | Planned | Player Detection, Pose Estimation, Shot Type Recognition |
 | V0.8 | Planned | Tactical Analysis, Heatmaps, Weakness Detection |
 | V0.9 | Planned | One-File Desktop App (single .exe, no Python/Node/FFmpeg required) |
@@ -165,7 +165,7 @@ Use the language toggle in the top-right corner to switch between German and Eng
 
 **Backend:** Python 3.13, FastAPI, OpenCV, librosa, SQLAlchemy, FFmpeg  
 **Frontend:** Next.js 19, React 19, TypeScript, Tailwind CSS  
-**CV/ML:** OpenCV MOG2, Audio Peak Detection, YOLOv8 (planned)
+**CV/ML:** OpenCV Motion Analysis, Audio Peak Detection, YOLOv8n Ball Detection (ONNX, trained model with heuristic fallback)
 
 ---
 
@@ -186,7 +186,7 @@ A: Ensure FFmpeg is installed and in your PATH. Check backend console logs.
 A: Yes! See deployment documentation.
 
 **Q: How accurate is rally detection?**  
-A: The V0.5 bounce filter removes most false rallies (ball pick-up/bouncing). Trained ball tracking (V0.6) targets >90% precision.
+A: A trained YOLOv8n ball detector (mAP50 ≈ 0.80) validates detected impacts; on ground-truth matches the rally validation reaches F1 ≈ 0.82. The rally gate additionally marks suspicious rallies (e.g. pure ball handling) for review instead of silently accepting them.
 
 **Q: The exported video won't play in Windows Media Player (error 0x80004005)?**  
 A: Fixed in V0.5. Clips from 10-bit phone videos (HEVC Main 10) are now encoded as standard 8-bit H.264 (yuv420p). Run `python reencode_clips.py` in the backend folder to fix clips created with older versions.
