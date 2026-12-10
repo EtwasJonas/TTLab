@@ -44,7 +44,7 @@ DB = os.path.join(MAIN, "data", "db", "ttlab.db")
 MODEL = os.path.join(MAIN, "data", "models", "ball_yolov8n.onnx")
 CACHE = r"C:\Users\Jonas\AppData\Local\Temp\opencode\boundary_cache"
 OVERLAP_RATIO = 0.2
-MATCHES = ((2, "match2"), (5, "match5"), (7, "match7"))
+MATCHES = ((2, "match2"), (7, "match7"))  # Match 5 wurde aus der DB geloescht (10.12.2026)
 # ML-Realtest (04.10.2026, ml_realtest_results.json): Match 2, Faktor 0.0
 EQUIVALENCE_ANCHOR = {"precision": 0.839, "recall": 0.804, "f1": 0.821}
 os.makedirs(CACHE, exist_ok=True)

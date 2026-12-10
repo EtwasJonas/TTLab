@@ -96,10 +96,13 @@ onset envelope (parallel) → audio-peak grouping → bounce-tail filter → bal
 ## 4. Measured Decisions (do not re-litigate without new data)
 
 **Ground truth** (user-validated rallies in the DB, never re-analyze/delete these matches):
-Match 2 (`MOV, 180°-iPhone`, 97 accepted / 21 rejected), Match 5 (`MP4, unrotated`, 16/4),
-Match 7 (`Training_Theodor.mov`, 72/28). Matches 2 and 7 carry the UI title
-`MATCH n - NICHT LOESCHEN (Ground-Truth)`. Measurement methodology and scripts:
-`backend/tests/phase2_verification/` (match rule: time overlap ≥ 20 % of the shorter window).
+Match 2 (`MOV, 180°-iPhone`, 97 accepted / 21 rejected), Match 7 (`Training_Theodor.mov`, 72/28).
+Both carry the UI title `MATCH n - NICHT LOESCHEN (Ground-Truth)`. **Match 5 (MP4, 16/4) was
+deleted from the DB by the user (noticed 10.12.2026)** — the mask-semantics table below is the
+historical 04.10.2026 record. Matches 4 (70/19/1 review) and 9 (55/12, `Training_Theodor3.mov`)
+also carry user-validated rallies but are not documented ground truth. Measurement methodology
+and scripts: `backend/tests/phase2_verification/` (match rule: time overlap ≥ 20 % of the
+shorter window).
 
 ### Mask semantics: table plate vs play zone (DECIDED)
 
@@ -128,6 +131,22 @@ heuristic detector has no positions → gate inactive there. Ideas for the next 
 velocity/direction between frames, cadence analysis (sweep data cached in
 `%TEMP%\ttlab_evaluate_cache\group_data.json`).
 
+### Boundary snapping + head-strip (10.12.2026, measured — branch `rally-boundaries`)
+
+| Variant | Match 2 P / R / F1 | Match 7 P / R / F1 | Boundaries (TP pairs) |
+|---|---|---|---|
+| Baseline (V0.6 behavior) | 0.839 / 0.804 / **0.821** | 0.814 / 0.792 / 0.803 | M7: ±0.00 s, IoU 0.999 |
+| Snapped (P7 on) | 0.830 / 0.804 / 0.817 | 0.824 / 0.778 / 0.800 | M2 end −0.26 → **−0.11 s**; M7 ext. −0.13/+0.12 s |
+
+Equivalence anchor (match 2 baseline == ML realtest P 0.839 / R 0.804 / F1 0.821): **PASS**.
+Match 7's baseline reproduces its GT boundaries at IoU 0.999 / ±0.00 s — proof that the harness
+replicates the pipeline exactly; match 2's GT stems from an older pipeline version, so its
+offsets (+0.40 / −0.26 s) measure pipeline drift since validation, not human-judged truth.
+Effect of P7: boundaries extend outward only (never cut content), ~0.1–0.15 s mean, 15–38 % of
+rallies touched; presence metrics essentially unchanged (F1 −0.003/−0.004, one extra FP in
+match 2, one TP lost + one FP lost in match 7). Head-strip removed 15 (M2) / 7 (M7) pre-serve
+heads. Boundary *quality* itself is only verifiable by watching clips (§ 5 verification item 2).
+
 ### Highlight rules
 
 A rally is a highlight if **duration ≥ 10 s OR impact sounds ≥ 24 OR score ≥ 0.9 × match
@@ -145,6 +164,14 @@ the rules without re-analysis.
    If real rally clips feel "cut too short", note match + time — that would be a small tuning step
    (`rally_buffer_start/end`), not a blocker.
 3. Never re-analyze/delete the ground-truth matches.
+
+**Branch `rally-boundaries` (10.12.2026, PR open, not merged):** P1 (boundary metrics) + P7
+(boundary snapping + head-strip) implemented and measured — results in § 4 and
+`backend/tests/phase2_verification/boundary_results.json`. `RallyDetector` now defaults to
+`head_strip=True` / `boundary_snap=True`; both are plain attributes (no env vars) and the
+measurement harness flips them for A/B. The snap mask always includes ≥ 1.0 table-heights of
+airspace regardless of `TTLAB_PLAY_ZONE` (boundary anchor must follow the ball in flight).
+86 backend tests green.
 
 ### Known issues
 
@@ -223,13 +250,18 @@ Research basis (10.12.2026, checked via Exa):
   maximum-filtered spectral flux with µ-offset frame difference — up to 60 % fewer false onsets on
   vibrato-like material; reference implementation `github.com/CPJKU/SuperFlux`.
 
-- **P0 – Expand the ground truth first.** Only matches 2/5/7 are measured; match 5 is tiny
-  (16 rallies). Label rally time windows for 3–5 more matches (cheap — only start/end times, no
-  frame labels). Without this, every other change is measured on too little data.
-- **P1 – Boundary metrics in the harness.** Today only rally presence (F1) is measured — boundary
-  quality is invisible. Add mean boundary offset + IoU vs. the ground-truth windows to
-  `playzone_measurement.py`. Cheap; do it together with P0, otherwise "better boundaries" stays
-  unfalsifiable.
+- **P0 – Expand the ground truth first.** ~~Only matches 2/5/7 are measured; match 5 is tiny
+  (16 rallies).~~ Match 5 was deleted (10.12.2026); matches 2/7 remain measured. Matches 4 and 9
+  already carry user-validated rallies (70/19, 55/12) — adding them to the measurement scripts is
+  cheap (one `MATCHES` tuple entry each) and doubles the evidence base. Without more data, every
+  other change is measured on too little data.
+- **P1 – Boundary metrics in the harness. DONE (10.12.2026, branch `rally-boundaries`).**
+  `boundary_measurement.py` (sibling of the frozen `playzone_measurement.py`, methodology
+  consciously duplicated) measures per-TP-pair start/end offset + IoU alongside presence
+  metrics, plus a snapped-vs-baseline diff. Result JSON is committed
+  (`boundary_results.json`). Finding: the harness reproduces the pipeline bit-exactly (match 7
+  baseline IoU 0.999 vs GT); boundary offsets only measure drift vs pipeline-derived GT windows,
+  not absolute quality.
 - **P2 – Audio-health assessment → automatic mode selection.** THE user requirement (10.12.2026):
   audio stays primary when healthy; on bad audio the program must fall back to visuals-only.
   Compute cheap per-video metrics on the audio track: energy share in the impact band, peak
@@ -261,11 +293,15 @@ Research basis (10.12.2026, checked via Exa):
   a real 20 s rally is silently lost. Raise the cap (~20–25 s) or split long groups at internal
   pauses; also consider a gap tolerance that grows with an established rally (one lost peak splits
   real rallies today, `group_gap=1.25` fixed).
-- **P7 – Boundary snapping + head-strip.** Run the ball detector at the candidate start/end frames
-  and pull the boundaries to the outermost frame with the ball over the table — the fixed buffers
-  (`rally_buffer_start=0.8`/`rally_buffer_end=0.3`, plus clip-buffer tuning) become the fallback,
-  not the primary anchor. Head-strip mirrors `_strip_bounce_tail`: serve toss / ball handling
-  before the first real hit currently inflates the start.
+- **P7 – Boundary snapping + head-strip. DONE (10.12.2026, branch `rally-boundaries`).**
+  `_snap_rally_boundaries` scans a strip strictly OUTSIDE the buffer anchors (start
+  `[first_peak−1.6, first_peak−0.8]`, end `[last_peak+0.3, last_peak+1.2]`) for the outermost
+  ball frame and pulls the boundary outward only — the fixed buffers
+  (`rally_buffer_start=0.8`/`rally_buffer_end=0.3`) remain the fallback when no ball is found.
+  Head-strip mirrors `_strip_bounce_tail`: serve toss / ball handling before the first real hit
+  no longer inflates the start (15 heads removed in match 2, 7 in match 7). Measured effect § 4:
+  F1 −0.003/−0.004, recall unchanged (M2) / −0.014 (M7), boundaries extend outward only.
+  Keep or revert the defaults (`head_strip=True`/`boundary_snap=True`) is part of the PR review.
 - **P8 – Audio stage upgrade (when audio is used).** Band-limit the onset envelope to the impact
   band (`librosa` supports band limits) or 10 kHz Butterworth high-pass; replace the global 75th
   percentile with a decaying moving-average threshold; optional SuperFlux max-filter. Cleaner
@@ -293,7 +329,7 @@ Research basis (10.12.2026, checked via Exa):
 
 | Horizon | Items |
 |---|---|
-| Next | Open user verification (§ 5); rally-quality items from § 6 (P0/P1 measurement first, then P4/P5 cheap wins; P2 audio-health + P3 visual fallback = user priority) |
+| Next | Open user verification (§ 5); **merge/review branch `rally-boundaries` (P1+P7 done, measured)**; rally-quality items from § 6 (P4/P5 cheap wins; P2 audio-health + P3 visual fallback = user priority) |
 | Mid-term | V0.7 shot classification (forehand/backhand, topspin/slice), PostgreSQL + Alembic, WebSocket progress |
 | Long-term | V0.9 one-file desktop app (`next build` with `output: 'export'` served by FastAPI + PyInstaller + bundled FFmpeg — deliberately last, dependencies still moving); multi-camera, 3D trajectory, cloud sync, mobile |
 
