@@ -9,9 +9,11 @@
   their own commit immediately – they accumulate and go into the next topically
   fitting commit. Professional standard: one commit per completed topic/feature,
   not per toolkit interaction.
-- Logical commits (one topic per commit, German message in the style of the
-  existing history). Before every commit: check `git status` + `git diff`,
-  commit nothing unknown or secret, keep build artifacts out.
+- Logical commits (one topic per commit, **English** message — user decision
+  14.12.2026; the older German history stays as is). All public texts (commit
+  messages, PR/issue texts, README, docs) are in English. Before every commit:
+  check `git status` + `git diff`, commit nothing unknown or secret, keep build
+  artifacts out.
 - Never `--force` push, never bypass hooks.
 
 ## Project core facts
@@ -40,8 +42,9 @@
   618 labeled frames, trained on GTX 1050 with `torch==2.5.1+cu118`). `auto`
   uses ML when the model exists, heuristic is the fallback (a broken model never
   aborts an analysis); ONNX runtime is CPU-only, the ML pass is ~2× slower.
-- Ground truth: matches 2, 5 and 7 are user-validated (UI titles
-  `MATCH n – NICHT LOESCHEN (Ground-Truth)`). NEVER re-analyze or delete them;
+- Ground truth: matches 2 and 7 are user-validated (UI titles
+  `MATCH n – NICHT LOESCHEN (Ground-Truth)`); match 5 was deleted from the DB
+  (noticed 10.12.2026). NEVER re-analyze or delete them;
   evaluation runs via `backend/ml/evaluate.py` without touching the DB.
 - All data paths are absolute (cwd-independent). `TTLab starten.bat` forces the
   venv python for uvicorn (a global Miniforge python once silently disabled ML);
