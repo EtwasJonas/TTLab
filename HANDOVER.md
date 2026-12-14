@@ -147,6 +147,32 @@ rallies touched; presence metrics essentially unchanged (F1 −0.003/−0.004, o
 match 2, one TP lost + one FP lost in match 7). Head-strip removed 15 (M2) / 7 (M7) pre-serve
 heads. Boundary *quality* itself is only verifiable by watching clips (§ 5 verification item 2).
 
+### Side-change trim + snap default off (14.12.2026, measured — branch `rally-boundaries`)
+
+User feedback: clips often run long after the rally (ball retrieved, bounced on the table) and the
+ground-truth windows are only reliable for *rally presence*, not boundaries. Two changes:
+
+- **Side-change trim (Phase 2.25, default on).** ML validation now records `(x, y, t)` positions per
+  peak. `_trim_one_side_tail` splits the table along its long axis (larger coordinate range of the
+  4 table points, center = min/max midpoint); a trailing same-side run longer than
+  `one_side_timeout = 1.5 s` is cut at `t_switch + 1.5 s`. Pure one-sided groups are dropped only
+  when the ball is tracked densely (`len(positions)*2 >= len(times)`); sparse tracking usually
+  means the ball is outside the camera/table, so those groups stay. Heuristic detector provides no
+  positions → trim inactive.
+- **Boundary snap default off** (`boundary_snap=False`, still opt-in): snapping extended clips
+  outward into post-rally handling. `head_strip=True` stays default.
+
+| Variant | Match 2 P / R / F1 | Match 7 P / R / F1 | End offset M2 / M7 (IoU) |
+|---|---|---|---|
+| Head-strip, snap off, no side trim | 0.839 / 0.804 / 0.821 | 0.824 / 0.778 / 0.800 | −0.26 / ±0.00 s (0.893 / 0.997) |
+| Side trim on, snap off (**new default**) | **0.854 / 0.784 / 0.817** | **0.833 / 0.764 / 0.797** | **−0.68 / −0.37 s** (0.841 / 0.956) |
+
+Tradeoff: precision up, recall slightly down (M2 loses 2 accepted groups: dense all-same handling,
+trimmed below min duration; M7 loses 1 dense all-same), tails shortened by ~0.4–0.7 s. Timeout sweep
+1.0–2.0 s: 1.5 s best balance. Harness `detect_variant` pins `side_trim=False` for baseline/snapped
+so the old anchor still holds; measured variant appended as `variants.trimmed` in
+`boundary_results.json`.
+
 ### Highlight rules
 
 A rally is a highlight if **duration ≥ 10 s OR impact sounds ≥ 24 OR score ≥ 0.9 × match
@@ -166,12 +192,12 @@ the rules without re-analysis.
 3. Never re-analyze/delete the ground-truth matches.
 
 **Branch `rally-boundaries` (10.12.2026, PR open, not merged):** P1 (boundary metrics) + P7
-(boundary snapping + head-strip) implemented and measured — results in § 4 and
-`backend/tests/phase2_verification/boundary_results.json`. `RallyDetector` now defaults to
-`head_strip=True` / `boundary_snap=True`; both are plain attributes (no env vars) and the
-measurement harness flips them for A/B. The snap mask always includes ≥ 1.0 table-heights of
-airspace regardless of `TTLAB_PLAY_ZONE` (boundary anchor must follow the ball in flight).
-86 backend tests green.
+(boundary snapping + head-strip) + side-change trim (14.12.2026) implemented and measured —
+results in § 4 and `backend/tests/phase2_verification/boundary_results.json`. `RallyDetector`
+defaults: `head_strip=True`, `boundary_snap=False` (opt-in), `side_trim=True`,
+`one_side_timeout=1.5`; all are plain attributes (no env vars) and the measurement harness flips
+them for A/B. The snap mask always includes ≥ 1.0 table-heights of airspace regardless of
+`TTLAB_PLAY_ZONE` (boundary anchor must follow the ball in flight). 96 backend tests green.
 
 ### Known issues
 
@@ -301,7 +327,14 @@ Research basis (10.12.2026, checked via Exa):
   Head-strip mirrors `_strip_bounce_tail`: serve toss / ball handling before the first real hit
   no longer inflates the start (15 heads removed in match 2, 7 in match 7). Measured effect § 4:
   F1 −0.003/−0.004, recall unchanged (M2) / −0.014 (M7), boundaries extend outward only.
-  Keep or revert the defaults (`head_strip=True`/`boundary_snap=True`) is part of the PR review.
+  Decision 14.12.2026: `boundary_snap=False` by default (snapping extended into post-rally
+  handling; GT windows only judge presence), `head_strip=True` stays default; snap is opt-in.
+- **P7b – Side-change trim. DONE (14.12.2026, branch `rally-boundaries`).**
+  `_trim_one_side_tail` uses ML `(x, y, t)` positions: cuts a trailing one-sided run > 1.5 s at
+  `t_switch + 1.5 s`, drops pure one-sided groups only with dense tracking
+  (`len(positions)*2 >= len(times)`). Default on; heuristic detector has no positions → inactive.
+  Measured § 4: tail offsets −0.68 / −0.37 s (was −0.26 / 0.00), M2 F1 0.821 → 0.817, M7 0.800 →
+  0.797 (precision up, one or two dense all-same groups dropped).
 - **P8 – Audio stage upgrade (when audio is used).** Band-limit the onset envelope to the impact
   band (`librosa` supports band limits) or 10 kHz Butterworth high-pass; replace the global 75th
   percentile with a decaying moving-average threshold; optional SuperFlux max-filter. Cleaner

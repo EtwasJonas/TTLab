@@ -7,10 +7,11 @@ dupliziert - siehe HANDOVER.md "Technical debt"):
 
   1. Motion + Audio ONCE pro Video (frame_step=1, volle Aufloesung,
      motion parallel) -> Temp-Cache
-  2. Zwei Varianten mit DEMSELBEN Detector (ML, Spielzone 0.0 =
+  2. Drei Varianten mit DEMSELBEN Detector (ML, Spielzone 0.0 =
      Produktions-Default):
-       baseline: head_strip=False, boundary_snap=False (V0.6-Verhalten)
-       snapped:  head_strip=True,  boundary_snap=True  (P7)
+       baseline: head_strip=False, boundary_snap=False, side_trim=False (V0.6)
+       snapped:  head_strip=True,  boundary_snap=True,  side_trim=False (P7)
+       trimmed:  head_strip=True,  boundary_snap=False, side_trim=True  (new default)
   3. Vergleich gegen die User-Ground-Truth (matches.rallies,
      validation_status): accepted = echter Ballwechsel, rejected =
      keiner. Match-Regel: Zeit-Ueberlappung >= 20 % des kuerzeren
@@ -108,9 +109,10 @@ def peaks_like_pipeline(detector, motion, fps, onset, times):
     return times[peak_idx], np.asarray(props["peak_heights"], dtype=float), combined, time_resolution
 
 
-def detect_variant(detector, video_path, table_points, peak_times, peak_heights, combined, tres, head_strip, snap):
+def detect_variant(detector, video_path, table_points, peak_times, peak_heights, combined, tres, head_strip, snap, side_trim=False):
     detector.head_strip = head_strip
     detector.boundary_snap = snap
+    detector.side_trim = side_trim
     ball_workers = max(1, (os.cpu_count() or 4) - 1)
     t0 = time.time()
     candidates = detector._rallies_from_audio_peaks(
@@ -128,7 +130,7 @@ def detect_variant(detector, video_path, table_points, peak_times, peak_heights,
             duration = detector.max_rally_duration
         if duration >= detector.min_rally_duration:
             out.append((start, end, impact))
-    tag = "snapped" if snap else "baseline"
+    tag = "trimmed" if side_trim else ("snapped" if snap else "baseline")
     print(f"    {tag}: {len(out)} Rallys ({time.time()-t0:.0f}s)")
     return out
 
@@ -230,18 +232,23 @@ for match_id, tag in MATCHES:
 
     base = detect_variant(detector, video, points, peak_times, peak_heights, combined, tres, False, False)
     snap = detect_variant(detector, video, points, peak_times, peak_heights, combined, tres, True, True)
+    trimmed = detect_variant(detector, video, points, peak_times, peak_heights, combined, tres, True, False, True)
 
     base_m = evaluate(base, gt)
     snap_m = evaluate(snap, gt)
+    trim_m = evaluate(trimmed, gt)
     results[tag]["variants"]["baseline"] = base_m
     results[tag]["variants"]["snapped"] = snap_m
+    results[tag]["variants"]["trimmed"] = trim_m
     results[tag]["variant_diff"] = variant_diff(base, snap)
 
     print(f"  baseline: P={base_m['precision']} R={base_m['recall']} F1={base_m['f1']} "
           f"(FP={base_m['fp']}, auf abgelehnten: {base_m['matched_rejected']})")
     print(f"  snapped:  P={snap_m['precision']} R={snap_m['recall']} F1={snap_m['f1']} "
           f"(FP={snap_m['fp']}, auf abgelehnten: {snap_m['matched_rejected']})")
-    for name, m in (("baseline", base_m), ("snapped", snap_m)):
+    print(f"  trimmed:  P={trim_m['precision']} R={trim_m['recall']} F1={trim_m['f1']} "
+          f"(FP={trim_m['fp']}, auf abgelehnten: {trim_m['matched_rejected']})")
+    for name, m in (("baseline", base_m), ("snapped", snap_m), ("trimmed", trim_m)):
         b = m["boundaries"]
         if b:
             print(f"  {name} Grenzen (TP-Paare): Start-Off {np.mean([x['start_offset'] for x in b]):+.2f}s, "

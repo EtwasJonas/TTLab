@@ -108,7 +108,15 @@ class RallyDetector:
         # HEAD of the group. Both filters can be switched off for A/B
         # measurement (boundary_measurement.py).
         self.head_strip = True
-        self.boundary_snap = True
+        # Off by default: the outward snap also extends clips into
+        # post-rally ball handling (and can undo the head-strip). Kept as
+        # an opt-in A/B switch for the measurement harness.
+        self.boundary_snap = False
+        # A real rally alternates table sides; when the ball stays on one
+        # side longer than this, it is post-rally handling (pick up and
+        # bounce on the table). Only active with ML positions.
+        self.side_trim = True
+        self.one_side_timeout = 1.5
         # Highlight heuristics: impact sounds include both the hit and the
         # table bounce (~2 sounds per ball contact), so "many impacts" means
         # roughly 2x the number of hits. The thresholds are deliberately
@@ -705,9 +713,33 @@ class RallyDetector:
             collect_positions=True,
         )
 
+        # Phase 2.25: one-side trim - a real rally switches table sides;
+        # post-rally ball handling (pick up and bounce on one side) stays
+        # on the same side too long. Uses the ball positions from Phase 2.
+        kept_pending = []
+        kept_hits = []
+        side_trimmed = 0
+        side_dropped = 0
+        for (group_times, group_heights), (ball_hits, positions) in zip(pending, ball_hits_list):
+            trimmed = self._trim_one_side_tail(group_times, positions, table_points)
+            if trimmed is None:
+                side_dropped += 1
+                continue
+            if len(trimmed) != len(group_times):
+                side_trimmed += 1
+                last_kept = trimmed[-1]
+                if positions is not None:
+                    positions = [p for p in positions if p[2] <= last_kept + 1e-9]
+                    ball_hits = len(positions)
+                group_heights = group_heights[:len(trimmed)]
+            kept_pending.append((trimmed, group_heights))
+            kept_hits.append((ball_hits, positions))
+        pending = kept_pending
+        ball_hits_list = kept_hits
+
         # Phase 2.5: boundary snap (P7) - scan the strips outside the fixed
         # buffer anchors for ball evidence over the table. Group boundaries
-        # and ball hits from Phase 1/2 stay untouched.
+        # and ball hits from Phase 1/2 stay untouched. Off by default.
         snap_list = self._snap_rally_boundaries(
             video_path,
             table_points,
@@ -749,7 +781,56 @@ class RallyDetector:
                 f"{head_trimmed_groups} Vor-Serve-Köpfe entfernt, "
                 f"{discarded_groups} Kandidaten verworfen (Ball wurde nur gehalten/geworfen)."
             )
+        if side_trimmed or side_dropped:
+            print(
+                f"Seiten-Wechsel-Filter: {side_trimmed} Enden gekürzt, "
+                f"{side_dropped} Kandidaten verworfen (Ball blieb auf einer Tischseite)."
+            )
         return candidates
+
+    def _trim_one_side_tail(
+        self,
+        times: List[float],
+        positions: Optional[List[Tuple[float, float, float]]],
+        table_points: Optional[List[Tuple[float, float]]],
+    ) -> Optional[List[float]]:
+        """Trim a trailing one-sided stretch (post-rally ball handling).
+
+        A real rally alternates table sides (every hit/bounce switches the
+        ball's half). When collected positions show the ball staying on
+        the same side longer than one_side_timeout, that tail is ball
+        handling, not rally: keep peaks up to timeout after the last side
+        change. A group that never changes sides with dense tracking (at
+        least half the peaks) is pure handling -> None (drop); sparse
+        tracking may just mean the ball was outside the camera/table, so
+        keep it unchanged. Inactive without positions (heuristic detector)
+        or table. Returns the kept prefix of times, or None to drop.
+        """
+        if (not self.side_trim or not positions or len(positions) < 2
+                or not table_points or len(table_points) != 4):
+            return times
+        xs = [p[0] for p in table_points]
+        ys = [p[1] for p in table_points]
+        if max(xs) - min(xs) >= max(ys) - min(ys):
+            axis, center = 0, (min(xs) + max(xs)) / 2.0
+        else:
+            axis, center = 1, (min(ys) + max(ys)) / 2.0
+
+        ordered = sorted(positions, key=lambda p: p[2])
+        sides = [p[axis] >= center for p in ordered]
+        start = len(sides) - 1
+        while start > 0 and sides[start - 1] == sides[-1]:
+            start -= 1
+        t_switch = ordered[start][2]
+        if ordered[-1][2] - t_switch <= self.one_side_timeout:
+            return times
+        if start == 0:
+            return None if len(positions) * 2 >= len(times) else times
+        cutoff = t_switch + self.one_side_timeout
+        trimmed = [t for t in times if t < cutoff]
+        if len(trimmed) < 2 or trimmed[-1] - trimmed[0] < 0.15:
+            return None
+        return trimmed
 
     def _validate_ball_hits(
         self,
@@ -769,9 +850,10 @@ class RallyDetector:
         between the ML model and the classic heuristic (see ball_detector.py);
         the heuristic keeps V0.5 behaviour bit-identically.
 
-        With ``collect_positions=True`` (used by the rally gate) each result
-        is a ``(hits, positions)`` tuple; positions are the normalized ball
-        centers per validated peak (ML only, otherwise None).
+        With ``collect_positions=True`` (used by the rally gate and the
+        side-change trim) each result is a ``(hits, positions)`` tuple;
+        positions are ``(x, y, t)`` per validated peak (ML only, otherwise
+        None).
         """
         n = len(peak_groups)
         if n == 0:
@@ -873,9 +955,9 @@ class RallyDetector:
         cv2.fillPoly(mask, [play_zone_polygon(polygon, self.play_zone_factor)], 255)
         collect_positions = getattr(ball_detector, "provides_positions", False)
 
-        def scan(peak_times: List[float]) -> Tuple[int, Optional[List[Tuple[float, float]]]]:
+        def scan(peak_times: List[float]) -> Tuple[int, Optional[List[Tuple[float, float, float]]]]:
             hits = 0
-            positions: List[Tuple[float, float]] = []
+            positions: List[Tuple[float, float, float]] = []
             for timestamp in peak_times:
                 before_ok, before, mid_ok, mid, after_ok, after = self._read_peak_frames_single(cap, timestamp)
                 if not before_ok or not after_ok:
@@ -887,7 +969,7 @@ class RallyDetector:
                     hit, center = ball_detector.is_ball_candidate_pos(before, mid, after, mask)
                     if hit:
                         hits += 1
-                        positions.append(center)
+                        positions.append((center[0], center[1], timestamp))
                 elif ball_detector.is_ball_candidate(before, mid, after, mask):
                     hits += 1
             if collect_positions:
