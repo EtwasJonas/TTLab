@@ -14,6 +14,7 @@ import json
 import time
 import subprocess
 import tempfile
+import threading
 import zipfile
 import aiofiles
 import asyncio
@@ -28,6 +29,8 @@ from app.schemas import (
     ProcessingStatus,
     MatchUpdate,
     RallyUpdate,
+    ClipSettingsResponse,
+    ClipSettingsUpdate,
     AnnotationCreate,
     DatasetCreate,
     DatasetExport,
@@ -35,7 +38,7 @@ from app.schemas import (
 )
 from app.rally_detection import RallyDetector
 from app.video_processor import VideoProcessor
-from app import labeling, boundary_review
+from app import labeling, boundary_review, settings as clip_settings
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -227,6 +230,23 @@ def process_match_background_sync(match_id: int, mode: str = "background"):
                     current.progress_message = "Rally-Clips werden erstellt"
                     await db.commit()
 
+            clip_global = clip_settings.load_settings()
+            for rally_data in rallies:
+                core_start = float(rally_data.get('core_start', rally_data['start_time']))
+                core_end = float(rally_data.get('core_end', rally_data['end_time']))
+                start, end, duration = clip_settings.compute_clip_bounds(
+                    core_start,
+                    core_end,
+                    clip_global['start_offset'],
+                    clip_global['end_offset'],
+                    video_info.get('duration'),
+                )
+                rally_data['core_start'] = round(core_start, 2)
+                rally_data['core_end'] = round(core_end, 2)
+                rally_data['start_time'] = start
+                rally_data['end_time'] = end
+                rally_data['duration'] = duration
+
             # Clip extraction runs in a thread pool with parallel FFmpeg
             # processes; progress updates arrive via progress_callback.
             t_clips = time.time()
@@ -243,11 +263,18 @@ def process_match_background_sync(match_id: int, mode: str = "background"):
             await update_progress(99, "Ergebnisse werden gespeichert")
             async with async_session_maker() as db:
                 for rally_data in processed_rallies:
+                    has_clip = bool(rally_data.get('clip_filename'))
                     rally = Rally(
                         match_id=match_id,
                         start_time=rally_data['start_time'],
                         end_time=rally_data['end_time'],
                         duration=rally_data['duration'],
+                        core_start=rally_data.get('core_start'),
+                        core_end=rally_data.get('core_end'),
+                        start_offset=None,
+                        end_offset=None,
+                        clip_start=rally_data['start_time'] if has_clip else None,
+                        clip_end=rally_data['end_time'] if has_clip else None,
                         clip_filename=rally_data.get('clip_filename'),
                         clip_path=rally_data.get('clip_path'),
                         highlight_score=rally_data.get('highlight_score', 0.0),
@@ -322,6 +349,25 @@ async def update_rally(
     rally = result.scalar_one_or_none()
     if not rally:
         raise HTTPException(status_code=404, detail="Rally nicht gefunden")
+
+    fields_set = update_data.model_fields_set
+    if "start_offset" in fields_set:
+        if update_data.start_offset is None:
+            rally.start_offset = None
+        else:
+            try:
+                rally.start_offset = clip_settings.validate_offset(update_data.start_offset, "Start-Offset")
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+    if "end_offset" in fields_set:
+        if update_data.end_offset is None:
+            rally.end_offset = None
+        else:
+            try:
+                rally.end_offset = clip_settings.validate_offset(update_data.end_offset, "End-Offset")
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+
     if update_data.validation_status:
         rally.validation_status = update_data.validation_status
     if update_data.user_marked_highlight is not None:
@@ -329,9 +375,62 @@ async def update_rally(
         rally.is_highlight = update_data.user_marked_highlight
     if update_data.notes is not None:
         rally.notes = update_data.notes
+
+    if "start_offset" in fields_set or "end_offset" in fields_set:
+        current_settings = clip_settings.load_settings()
+        start_offset, end_offset = clip_settings.resolve_offsets(
+            rally.start_offset, rally.end_offset, current_settings
+        )
+        match_result = await db.execute(select(Match).where(Match.id == rally.match_id))
+        match = match_result.scalar_one_or_none()
+        core_start = rally.core_start if rally.core_start is not None else rally.start_time
+        core_end = rally.core_end if rally.core_end is not None else rally.end_time
+        start, end, duration = clip_settings.compute_clip_bounds(
+            core_start, core_end, start_offset, end_offset,
+            match.duration if match else None,
+        )
+        rally.start_time = start
+        rally.end_time = end
+        rally.duration = duration
+
     await db.commit()
     await db.refresh(rally)
     return rally
+
+
+@app.get("/api/settings", response_model=ClipSettingsResponse)
+async def get_clip_settings():
+    return clip_settings.load_settings()
+
+
+@app.put("/api/settings", response_model=ClipSettingsResponse)
+async def update_clip_settings(payload: ClipSettingsUpdate, db: AsyncSession = Depends(get_db)):
+    try:
+        start_offset = clip_settings.validate_offset(payload.start_offset, "Start-Offset")
+        end_offset = clip_settings.validate_offset(payload.end_offset, "End-Offset")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    saved = clip_settings.save_settings(start_offset, end_offset)
+
+    match_rows = (await db.execute(select(Match.id, Match.duration))).all()
+    durations = {row[0]: row[1] for row in match_rows}
+    rallies = (await db.execute(select(Rally))).scalars().all()
+    for rally in rallies:
+        resolved_start, resolved_end = clip_settings.resolve_offsets(
+            rally.start_offset, rally.end_offset, saved
+        )
+        core_start = rally.core_start if rally.core_start is not None else rally.start_time
+        core_end = rally.core_end if rally.core_end is not None else rally.end_time
+        start, end, duration = clip_settings.compute_clip_bounds(
+            core_start, core_end, resolved_start, resolved_end,
+            durations.get(rally.match_id),
+        )
+        rally.start_time = start
+        rally.end_time = end
+        rally.duration = duration
+    await db.commit()
+    return saved
 
 
 def _run_ffmpeg_concat(list_file: str, output_path: str, fast: bool) -> None:
@@ -363,6 +462,8 @@ async def _export_match_video(
 ) -> FileResponse:
     """Shared implementation for the highlights/all-rallies video export."""
     match, rallies = await _collect_rally_clips(match_id, db, highlights_only)
+    for rally in rallies:
+        await _ensure_rally_clip_current(rally, match, db)
 
     prefix = "highlights" if highlights_only else "all_rallies"
     output_filename = f"{prefix}_{match_id}.mp4"
@@ -399,13 +500,71 @@ async def export_all_rallies_video(match_id: int, fast: bool = False, db: AsyncS
 
 
 def _clip_payload(rally: Rally, base_url: str) -> dict:
+    version = f"{round(rally.start_time * 1000)}-{round(rally.end_time * 1000)}"
     return {
         "id": rally.id,
         "start_time": rally.start_time,
         "end_time": rally.end_time,
-        "url": f"{base_url}/api/clips/{rally.clip_filename}",
+        "url": f"{base_url}/api/rallies/{rally.id}/clip?v={version}",
         "duration": rally.duration,
     }
+
+
+_clip_locks = {}
+_clip_locks_guard = threading.Lock()
+
+
+def _get_clip_lock(clip_filename: str) -> threading.Lock:
+    with _clip_locks_guard:
+        lock = _clip_locks.get(clip_filename)
+        if lock is None:
+            lock = threading.Lock()
+            _clip_locks[clip_filename] = lock
+        return lock
+
+
+def _clip_is_current(rally: Rally) -> bool:
+    if not rally.clip_filename or rally.clip_start is None or rally.clip_end is None:
+        return False
+    clip_path = os.path.join(CLIP_STORAGE_PATH, rally.clip_filename)
+    return (
+        os.path.exists(clip_path)
+        and abs(rally.clip_start - rally.start_time) < 0.005
+        and abs(rally.clip_end - rally.end_time) < 0.005
+    )
+
+
+async def _ensure_rally_clip_current(rally: Rally, match: Match, db: AsyncSession) -> str:
+    if not rally.clip_filename:
+        raise HTTPException(status_code=404, detail="Clip nicht gefunden")
+    clip_path = os.path.join(CLIP_STORAGE_PATH, rally.clip_filename)
+    if _clip_is_current(rally):
+        return clip_path
+    if not match.file_path or not os.path.exists(match.file_path):
+        raise HTTPException(status_code=404, detail="Videodatei nicht gefunden")
+
+    lock = _get_clip_lock(rally.clip_filename)
+
+    def regenerate() -> str:
+        with lock:
+            processor = VideoProcessor(CLIP_STORAGE_PATH)
+            return processor.extract_rally_clip_atomic(
+                match.file_path, rally.clip_filename,
+                rally.start_time, rally.end_time,
+            )
+
+    try:
+        clip_path = await asyncio.to_thread(regenerate)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Clip konnte nicht erstellt werden: {e}",
+        )
+    rally.clip_path = clip_path
+    rally.clip_start = rally.start_time
+    rally.clip_end = rally.end_time
+    await db.commit()
+    return clip_path
 
 
 async def _collect_rally_clips(
@@ -572,6 +731,17 @@ async def get_clip(clip_filename: str):
     if not os.path.exists(clip_path):
         raise HTTPException(status_code=404, detail="Clip nicht gefunden")
     
+    return FileResponse(clip_path, media_type="video/mp4")
+
+
+@app.get("/api/rallies/{rally_id}/clip")
+async def get_rally_clip(rally_id: int, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Rally).where(Rally.id == rally_id))
+    rally = result.scalar_one_or_none()
+    if not rally or not rally.clip_filename:
+        raise HTTPException(status_code=404, detail="Clip nicht gefunden")
+    match = await _get_match_or_404(rally.match_id, db)
+    clip_path = await _ensure_rally_clip_current(rally, match, db)
     return FileResponse(clip_path, media_type="video/mp4")
 
 

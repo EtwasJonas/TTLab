@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "../lib/LanguageContext";
 import { t } from "../lib/translations";
 import { API_BASE } from "../lib/api";
-import type { Match, Rally, AnalysisMode } from "../lib/types";
+import type { Match, Rally, AnalysisMode, ClipSettings } from "../lib/types";
 
 interface MatchDetailProps {
   match: Match;
@@ -148,6 +148,14 @@ const formatTime = (seconds: number) => {
   return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}.${ms.toString().padStart(2, "0")}`;
 };
 
+const parseOffsetInput = (raw: string): number | null | "invalid" => {
+  const normalized = raw.trim().replace(",", ".");
+  if (!normalized) return null;
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value < 0) return "invalid";
+  return Math.round(value * 100) / 100;
+};
+
 export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis, lastUpdated, onClipPlayStart, onClipPlayEnd }: MatchDetailProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
@@ -161,6 +169,14 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
   const [playbackRate, setPlaybackRate] = useState(1.0);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [clipSettings, setClipSettings] = useState<ClipSettings>({ start_offset: 0.8, end_offset: 0.3 });
+  const [settingsStartDraft, setSettingsStartDraft] = useState("0.8");
+  const [settingsEndDraft, setSettingsEndDraft] = useState("0.3");
+  const [settingsStatus, setSettingsStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [startOffsetDraft, setStartOffsetDraft] = useState("");
+  const [endOffsetDraft, setEndOffsetDraft] = useState("");
+  const [savingRallyOffsets, setSavingRallyOffsets] = useState(false);
+  const [rallyOffsetError, setRallyOffsetError] = useState(false);
   const [form, setForm] = useState({
     custom_title: match.custom_title || "",
     match_date: match.match_date?.slice(0, 10) || "",
@@ -177,7 +193,7 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
   // cause needless re-renders.
   const ralliesSignature = useMemo(
     () => rallies
-      .map(r => [r.id, r.start_time, r.end_time, r.duration, r.clip_filename ?? '', r.validation_status, r.user_marked_highlight, r.is_highlight, r.notes ?? ''].join(':'))
+      .map(r => [r.id, r.start_time, r.end_time, r.duration, r.core_start ?? '', r.core_end ?? '', r.start_offset ?? '', r.end_offset ?? '', r.clip_filename ?? '', r.validation_status, r.user_marked_highlight, r.is_highlight, r.notes ?? ''].join(':'))
       .join('|'),
     [rallies]
   );
@@ -186,8 +202,33 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
     if (ralliesSignature !== syncedSignature.current) {
       syncedSignature.current = ralliesSignature;
       setLocalRallies(rallies);
+      setCurrentRally(prev => {
+        if (!prev) return prev;
+        const fresh = rallies.find(r => r.id === prev.id);
+        return fresh ? { ...fresh, notes: prev.notes } : prev;
+      });
     }
   }, [ralliesSignature, rallies]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API_BASE}/api/settings`)
+      .then(response => response.ok ? response.json() : Promise.reject(new Error('settings fetch failed')))
+      .then((data: ClipSettings) => {
+        if (cancelled) return;
+        setClipSettings(data);
+        setSettingsStartDraft(String(data.start_offset));
+        setSettingsEndDraft(String(data.end_offset));
+      })
+      .catch(error => console.error("Failed to load clip settings:", error));
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    setStartOffsetDraft(currentRally?.start_offset != null ? String(currentRally.start_offset) : "");
+    setEndOffsetDraft(currentRally?.end_offset != null ? String(currentRally.end_offset) : "");
+    setRallyOffsetError(false);
+  }, [currentRally?.id, currentRally?.start_offset, currentRally?.end_offset]);
 
   // Compute rally numbers (per match, ordered by start time) once per data
   // change instead of sorting the full list on every rendered row.
@@ -445,6 +486,67 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
     };
   }, []);
 
+  const saveClipSettings = async () => {
+    const startValue = parseOffsetInput(settingsStartDraft);
+    const endValue = parseOffsetInput(settingsEndDraft);
+    if (startValue === null || endValue === null || startValue === "invalid" || endValue === "invalid") {
+      setSettingsStatus("error");
+      return;
+    }
+    setSettingsStatus("saving");
+    try {
+      const response = await fetch(`${API_BASE}/api/settings`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ start_offset: startValue, end_offset: endValue }),
+      });
+      if (!response.ok) throw new Error("settings save failed");
+      const data: ClipSettings = await response.json();
+      setClipSettings(data);
+      setSettingsStartDraft(String(data.start_offset));
+      setSettingsEndDraft(String(data.end_offset));
+      setSettingsStatus("saved");
+      onRefresh();
+    } catch (error) {
+      console.error("Failed to save clip settings:", error);
+      setSettingsStatus("error");
+    }
+  };
+
+  const updateRallyOffsets = async (startRaw: string, endRaw: string) => {
+    if (!currentRally || savingRallyOffsets) return;
+    const startValue = parseOffsetInput(startRaw);
+    const endValue = parseOffsetInput(endRaw);
+    if (startValue === "invalid" || endValue === "invalid") {
+      setRallyOffsetError(true);
+      return;
+    }
+    const currentStart = currentRally.start_offset ?? null;
+    const currentEnd = currentRally.end_offset ?? null;
+    if (startValue === currentStart && endValue === currentEnd) {
+      setRallyOffsetError(false);
+      return;
+    }
+    setSavingRallyOffsets(true);
+    setRallyOffsetError(false);
+    try {
+      const response = await fetch(`${API_BASE}/api/rallies/${currentRally.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ start_offset: startValue, end_offset: endValue }),
+      });
+      if (!response.ok) throw new Error("offset save failed");
+      const updated: Rally = await response.json();
+      setLocalRallies(prev => prev.map(r => r.id === updated.id ? { ...updated, notes: r.notes } : r));
+      setCurrentRally(prev => prev && prev.id === updated.id ? { ...updated, notes: prev.notes } : prev);
+    } catch (error) {
+      console.error("Failed to save rally offsets:", error);
+      setRallyOffsetError(true);
+    } finally {
+      setSavingRallyOffsets(false);
+    }
+  };
+
   const downloadExport = async (exportPath: string, filename: string) => {
     try {
       const response = await fetch(`${API_BASE}${exportPath}?fast=true`);
@@ -568,6 +670,60 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
           </div>
         )}
       </section>
+
+      {match.status === "completed" && rallies.length > 0 && (
+        <section className="rounded-2xl border border-white/10 bg-white/[0.06] p-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-xs uppercase tracking-widest text-blue-300">Clip</p>
+              <h3 className="mt-1 text-lg font-semibold">{t(language, 'padding.title')}</h3>
+              <p className="mt-2 max-w-xl text-sm text-slate-400">{t(language, 'padding.description')}</p>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="text-sm text-slate-400">
+                <span className="block mb-1">{t(language, 'padding.start_offset')}</span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.05"
+                    value={settingsStartDraft}
+                    onChange={(event) => { setSettingsStartDraft(event.target.value); setSettingsStatus("idle"); }}
+                    className="w-24 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-white outline-none focus:border-blue-400"
+                  />
+                  <span className="text-xs text-slate-500">{t(language, 'padding.seconds')}</span>
+                </div>
+              </label>
+              <label className="text-sm text-slate-400">
+                <span className="block mb-1">{t(language, 'padding.end_offset')}</span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.05"
+                    value={settingsEndDraft}
+                    onChange={(event) => { setSettingsEndDraft(event.target.value); setSettingsStatus("idle"); }}
+                    className="w-24 rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-white outline-none focus:border-blue-400"
+                  />
+                  <span className="text-xs text-slate-500">{t(language, 'padding.seconds')}</span>
+                </div>
+              </label>
+              <button
+                onClick={saveClipSettings}
+                disabled={settingsStatus === "saving"}
+                className="rounded-lg bg-blue-500 px-4 py-2 font-semibold text-white hover:bg-blue-400 disabled:opacity-50"
+              >
+                {settingsStatus === "saving" ? t(language, 'padding.saving') : t(language, 'padding.save')}
+              </button>
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
+            {settingsStatus === "saved" && <span className="text-emerald-300">{t(language, 'padding.saved')}</span>}
+            {settingsStatus === "error" && <span className="text-red-300">{t(language, 'padding.error')}</span>}
+            <span className="text-slate-500">{t(language, 'padding.hint')}</span>
+          </div>
+        </section>
+      )}
 
       {match.status === "pending" && (
         <div className="space-y-4">
@@ -722,8 +878,9 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
                   rallies (new clip src) never collapses the layout and
                   shifts the page scroll position. */}
               <video
+                key={`${currentRally.id}-${Math.round(currentRally.start_time * 1000)}-${Math.round(currentRally.end_time * 1000)}`}
                 ref={videoRef}
-                src={`${API_BASE}/api/clips/${currentRally.clip_filename}`}
+                src={`${API_BASE}/api/rallies/${currentRally.id}/clip?v=${Math.round(currentRally.start_time * 1000)}-${Math.round(currentRally.end_time * 1000)}`}
                 controls
                 autoPlay
                 loop={loopEnabled}
@@ -797,6 +954,67 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
                 </button>
               </div>
               
+              <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.04] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-medium text-slate-300">{t(language, 'rally.offsets.title')}</div>
+                  <button
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      setStartOffsetDraft("");
+                      setEndOffsetDraft("");
+                      void updateRallyOffsets("", "");
+                    }}
+                    disabled={savingRallyOffsets || (currentRally.start_offset == null && currentRally.end_offset == null)}
+                    className="rounded-lg bg-white/[0.08] px-3 py-1.5 text-xs text-slate-300 hover:bg-white/[0.14] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {savingRallyOffsets ? t(language, 'rally.offsets.saving') : t(language, 'rally.offsets.reset')}
+                  </button>
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  <div>{t(language, 'rally.core_range', { start: formatTime(currentRally.core_start ?? currentRally.start_time), end: formatTime(currentRally.core_end ?? currentRally.end_time) })}</div>
+                  <div>{t(language, 'rally.clip_range', { start: formatTime(currentRally.start_time), end: formatTime(currentRally.end_time) })}</div>
+                </div>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label className="text-sm text-slate-400">
+                    <span className="flex items-center justify-between gap-2">
+                      <span>{t(language, 'rally.offsets.start')}</span>
+                      <span className="text-xs text-slate-500">{t(language, 'rally.offsets.global_hint', { value: clipSettings.start_offset.toFixed(2) })}</span>
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.05"
+                      value={startOffsetDraft}
+                      placeholder={String(clipSettings.start_offset)}
+                      disabled={savingRallyOffsets}
+                      onChange={(event) => setStartOffsetDraft(event.target.value)}
+                      onBlur={() => void updateRallyOffsets(startOffsetDraft, endOffsetDraft)}
+                      onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-white outline-none focus:border-blue-400 disabled:cursor-not-allowed disabled:opacity-60"
+                    />
+                  </label>
+                  <label className="text-sm text-slate-400">
+                    <span className="flex items-center justify-between gap-2">
+                      <span>{t(language, 'rally.offsets.end')}</span>
+                      <span className="text-xs text-slate-500">{t(language, 'rally.offsets.global_hint', { value: clipSettings.end_offset.toFixed(2) })}</span>
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.05"
+                      value={endOffsetDraft}
+                      placeholder={String(clipSettings.end_offset)}
+                      disabled={savingRallyOffsets}
+                      onChange={(event) => setEndOffsetDraft(event.target.value)}
+                      onBlur={() => void updateRallyOffsets(startOffsetDraft, endOffsetDraft)}
+                      onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                      className="mt-1 w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-white outline-none focus:border-blue-400 disabled:cursor-not-allowed disabled:opacity-60"
+                    />
+                  </label>
+                </div>
+                {rallyOffsetError && <p className="mt-2 text-xs text-red-300">{t(language, 'rally.offsets.error')}</p>}
+              </div>
+
               <div className="mt-4">
                 <label className="text-sm text-slate-400 block mb-2">
                   📝 {t(language, 'match.detail.notes')} <span className="text-xs text-slate-500 ml-1">[N]</span>

@@ -26,6 +26,10 @@ export interface Rally {
   start_time: number;
   end_time: number;
   duration: number;
+  core_start?: number | null;
+  core_end?: number | null;
+  start_offset?: number | null;
+  end_offset?: number | null;
   clip_filename: string | null;
   is_highlight: boolean;
   highlight_score: number;
@@ -34,6 +38,11 @@ export interface Rally {
   impact_count: number;
   user_marked_highlight: boolean;
   notes: string | null;
+}
+
+export interface ClipSettings {
+  start_offset: number;
+  end_offset: number;
 }
 
 // --- V0.6: Labeling tool ---

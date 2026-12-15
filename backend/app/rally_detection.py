@@ -479,6 +479,7 @@ class RallyDetector:
                         ball_workers,
                         progress_callback,
                         ball_detector,
+                        return_core=True,
                     )
                     print(f"Ball-Validierung: {time.time() - t_ball:.1f}s")
                     audio_ok = True
@@ -502,6 +503,8 @@ class RallyDetector:
             impact_count = int(candidate[3]) if len(candidate) > 3 else 0
             ball_hits = int(candidate[4]) if len(candidate) > 4 else 0
             gate_flag = bool(candidate[5]) if len(candidate) > 5 else False
+            core_start = float(candidate[6]) if len(candidate) > 7 else start
+            core_end = float(candidate[7]) if len(candidate) > 7 else end
 
             # Dynamic duration check - don't artificially extend short rallies
             actual_duration = end - start
@@ -525,6 +528,8 @@ class RallyDetector:
                     "start_time": round(start, 2),
                     "end_time": round(end, 2),
                     "duration": round(actual_duration, 2),
+                    "core_start": round(core_start, 2),
+                    "core_end": round(core_end, 2),
                     "score": round(score, 3),
                     "impact_count": impact_count,
                     "confidence": round(min(1.0, score), 3),
@@ -691,13 +696,16 @@ class RallyDetector:
         ball_workers: int = 1,
         progress_callback: Optional[Callable[[float, str], None]] = None,
         ball_detector=None,
-    ) -> List[Tuple[float, float, float, int, int, bool]]:
+        return_core: bool = False,
+    ) -> List[Tuple]:
         """Group table-tennis impact sounds into points instead of motion blobs.
 
         Candidate tuple: (start, end, score, impact_count, ball_hits,
-        gate_flag). gate_flag=True marks a group that looks like pure ball
-        handling (see rally_gate_flag) - detect_rallies turns it into a
-        "review"/"rejected" status depending on TTLAB_RALLY_GATE.
+        gate_flag[, core_start, core_end]). gate_flag=True marks a group that
+        looks like pure ball handling (see rally_gate_flag) - detect_rallies
+        turns it into a "review"/"rejected" status depending on
+        TTLAB_RALLY_GATE. With return_core=True the first and last detected
+        contacts are appended as core boundaries.
         """
         if len(peak_times) < 2:
             return []
@@ -812,7 +820,10 @@ class RallyDetector:
             end_index = min(len(combined_scores), int(end / time_resolution) + 1)
             score = float(np.mean(combined_scores[start_index:end_index]))
 
-            candidates.append((start, end, score, len(group_times), ball_hits, gate_flag))
+            candidate = (start, end, score, len(group_times), ball_hits, gate_flag)
+            if return_core:
+                candidate = candidate + (float(group_times[0]), float(group_times[-1]))
+            candidates.append(candidate)
 
         if trimmed_groups or head_trimmed_groups or discarded_groups:
             print(

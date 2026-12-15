@@ -154,6 +154,26 @@ class VideoProcessor:
 
         return [rally for rally in processed if rally is not None]
 
+    def extract_rally_clip_atomic(
+        self,
+        video_path: str,
+        clip_filename: str,
+        start_time: float,
+        end_time: float,
+    ) -> str:
+        clip_path = os.path.join(self.clip_storage_path, clip_filename)
+        tmp_path = os.path.join(
+            self.clip_storage_path,
+            f".{clip_filename}.{threading.get_ident()}.tmp.mp4",
+        )
+        try:
+            self._extract_clip(video_path, tmp_path, start_time, end_time)
+            os.replace(tmp_path, clip_path)
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        return clip_path
+
     def _extract_clip(
         self,
         input_path: str,

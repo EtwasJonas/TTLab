@@ -49,6 +49,10 @@ class RallyBase(BaseModel):
 class RallyResponse(RallyBase):
     id: int
     match_id: int
+    core_start: Optional[float] = None
+    core_end: Optional[float] = None
+    start_offset: Optional[float] = None
+    end_offset: Optional[float] = None
     clip_filename: Optional[str] = None
     is_highlight: bool = False
     highlight_score: float = 0.0
@@ -88,6 +92,18 @@ class RallyUpdate(BaseModel):
     validation_status: Optional[str] = None
     user_marked_highlight: Optional[bool] = None
     notes: Optional[str] = None
+    start_offset: Optional[float] = None
+    end_offset: Optional[float] = None
+
+
+class ClipSettingsResponse(BaseModel):
+    start_offset: float
+    end_offset: float
+
+
+class ClipSettingsUpdate(BaseModel):
+    start_offset: float
+    end_offset: float
 
 
 # --- V0.6: Labeling tool (ball-tracking dataset) ---

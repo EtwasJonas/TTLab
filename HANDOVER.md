@@ -203,6 +203,28 @@ accepted rally on match 7; recall stays at or above the previous default.
 The measurement harness pins legacy flags for baseline/snapped/trimmed and appends
 `variants.review` in `boundary_results.json`.
 
+### Core rally boundaries & padding offsets (15.12.2026, branch `rally-boundaries`)
+
+- **Core boundaries vs. clip padding.** Each rally stores `core_start`/`core_end` (first and last
+  detected contacts) separately from the padded clip bounds `start_time`/`end_time`/`duration`.
+  New analyses write the core fields and compute clips from core ± padding offsets.
+- **Migration/backfill.** Existing rows keep their stored clip bounds under the defaults:
+  `core_start = round(start_time + 0.8, 2)`,
+  `core_end = max(core_start + 0.01, round(end_time - 0.3, 2))`, and
+  `clip_start`/`clip_end` = old `start_time`/`end_time`.
+- **Global padding settings.** `data/settings.json` stores default lead-in `start_offset = 0.8 s`
+  and follow-through `end_offset = 0.3 s`; `GET/PUT /api/settings` reads/saves them and recomputes
+  effective bounds for all rallies (per-rally overrides win over global values). No duration cap.
+- **Per-rally overrides.** `PATCH /api/rallies/{id}` accepts nullable `start_offset`/`end_offset`
+  (explicit `null` clears an override back to the global value) and recomputes the clip bounds.
+- **Lazy clip regeneration.** `GET /api/rallies/{id}/clip?v={start_ms}-{end_ms}` regenerates a
+  clip when `clip_start`/`clip_end` differ from the current bounds, writing atomically via ffmpeg;
+  exports ensure all selected clips are current before concatenating. The old `/api/clips/{file}`
+  route remains for compatibility.
+- **Normal-mode UI only.** Completed match view has a global padding panel and per-rally override
+  fields with reset-to-global; the Review page and its endpoints are untouched. 122 backend tests
+  green; frontend typecheck/build green.
+
 ### Highlight rules
 
 A rally is a highlight if **duration ≥ 10 s OR impact sounds ≥ 24 OR score ≥ 0.9 × match
@@ -228,7 +250,8 @@ defaults: `head_strip=True`, `boundary_snap=False` (opt-in), `side_trim=False` (
 `one_side_timeout=1.5`, `handling_tail=True` (no duration cap); all are plain attributes
 (no env vars) and the measurement harness flips them for A/B. The snap mask always includes ≥ 1.0
 table-heights of airspace regardless of `TTLAB_PLAY_ZONE` (boundary anchor must follow the ball in
-flight). 114 backend tests green.
+flight). Core boundaries + global/per-rally padding offsets are documented above; 122 backend
+tests green.
 
 **Boundary review page (15.12.2026, branch `rally-boundaries`):** `/review` (nav "Review") lists
 all completed matches read-only and plays a cached H.264 preview padded 2 s before/after each
@@ -243,7 +266,8 @@ on a 10 s clip.
 Backend endpoints: `GET/PUT /api/boundary-review/{match_id}`,
 `GET /api/boundary-review/{match_id}/rallies/{rally_id}/preview` and
 `GET /api/boundary-review/{match_id}/rallies/{rally_id}/ball-track`. DB and ground-truth rows are
-never modified. The first 44 labels informed the 15.12.2026 boundary tuning above. 114 backend
+never modified by the review page; normal-mode padding offsets can recompute stored clip bounds.
+The first 44 labels informed the 15.12.2026 boundary tuning above. 122 backend
 tests green; frontend build/type check green.
 
 ### Known issues

@@ -52,9 +52,33 @@ async def init_db():
             "user_marked_highlight": "BOOLEAN DEFAULT FALSE",
             "notes": "TEXT",
             "model_version": "VARCHAR(50)",
+            "core_start": "FLOAT",
+            "core_end": "FLOAT",
+            "start_offset": "FLOAT",
+            "end_offset": "FLOAT",
+            "clip_start": "FLOAT",
+            "clip_end": "FLOAT",
         }.items():
             if column not in existing_rally:
                 await conn.execute(text(f"ALTER TABLE rallies ADD COLUMN {column} {sql_type}"))
+
+        # Existing clips were built with the legacy 0.8 s lead-in and 0.3 s
+        # follow-through; backfilling the core keeps them unchanged under the
+        # default offsets.
+        await conn.execute(
+            text(
+                "UPDATE rallies SET "
+                "core_start = ROUND(start_time + 0.8, 2), "
+                "core_end = MAX(ROUND(start_time + 0.8, 2) + 0.01, ROUND(end_time - 0.3, 2)) "
+                "WHERE core_start IS NULL OR core_end IS NULL"
+            )
+        )
+        await conn.execute(
+            text(
+                "UPDATE rallies SET clip_start = start_time, clip_end = end_time "
+                "WHERE clip_filename IS NOT NULL AND (clip_start IS NULL OR clip_end IS NULL)"
+            )
+        )
 
         # Rallies created before V0.3 have no validation status. They were
         # already visible and should remain accepted after the migration.
