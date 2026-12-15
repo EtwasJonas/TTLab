@@ -6,6 +6,7 @@ from starlette.background import BackgroundTask
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete, func, or_, select
 from typing import List, Tuple
+from datetime import datetime, timezone
 import os
 import sys
 import uuid
@@ -30,10 +31,11 @@ from app.schemas import (
     AnnotationCreate,
     DatasetCreate,
     DatasetExport,
+    BoundaryReviewUpdate,
 )
 from app.rally_detection import RallyDetector
 from app.video_processor import VideoProcessor
-from app import labeling
+from app import labeling, boundary_review
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -581,6 +583,76 @@ async def get_video(video_filename: str):
         raise HTTPException(status_code=404, detail="Video nicht gefunden")
     
     return FileResponse(video_path, media_type="video/mp4")
+
+
+@app.get("/api/boundary-review/{match_id}")
+async def get_boundary_review(match_id: int, db: AsyncSession = Depends(get_db)):
+    await _get_match_or_404(match_id, db)
+    return boundary_review.load_reviews(match_id)
+
+
+@app.put("/api/boundary-review/{match_id}")
+async def put_boundary_review(
+    match_id: int, payload: BoundaryReviewUpdate, db: AsyncSession = Depends(get_db)
+):
+    await _get_match_or_404(match_id, db)
+    result = await db.execute(
+        select(Rally.id, Rally.start_time, Rally.end_time).where(Rally.match_id == match_id)
+    )
+    known = {str(rally_id): (start, end) for rally_id, start, end in result.all()}
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    stored = {}
+    for key, item in payload.rallies.items():
+        if key not in known:
+            raise HTTPException(
+                status_code=400, detail=f"Unbekannter Ballwechsel {key} für Match {match_id}"
+            )
+        if item.desired_start < 0 or item.desired_end <= item.desired_start:
+            raise HTTPException(
+                status_code=400, detail="Ungültige Grenzen: Ende muss nach dem Start liegen"
+            )
+        clip_start, clip_end = known[key]
+        stored[key] = {
+            "clip_start": clip_start,
+            "clip_end": clip_end,
+            "desired_start": round(float(item.desired_start), 3),
+            "desired_end": round(float(item.desired_end), 3),
+            "good": bool(item.good),
+            "note": (item.note or "").strip()[:2000],
+            "updated_at": now,
+        }
+    return boundary_review.save_reviews(match_id, stored)
+
+
+@app.get("/api/boundary-review/{match_id}/rallies/{rally_id}/preview")
+async def get_boundary_review_preview(
+    match_id: int, rally_id: int, db: AsyncSession = Depends(get_db)
+):
+    match = await _get_match_or_404(match_id, db)
+    result = await db.execute(
+        select(Rally).where(Rally.id == rally_id, Rally.match_id == match_id)
+    )
+    rally = result.scalar_one_or_none()
+    if not rally:
+        raise HTTPException(status_code=404, detail="Ballwechsel nicht gefunden")
+    if not match.file_path or not os.path.exists(match.file_path):
+        raise HTTPException(status_code=404, detail="Videodatei nicht gefunden")
+
+    start, end = boundary_review.preview_bounds(rally.start_time, rally.end_time, match.duration)
+    try:
+        path = await asyncio.to_thread(
+            boundary_review.ensure_preview_clip,
+            match.file_path,
+            match_id,
+            rally_id,
+            start,
+            end,
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Vorschau-Clip konnte nicht erstellt werden: {e}"
+        )
+    return FileResponse(path, media_type="video/mp4")
 
 
 @app.delete("/api/matches/{match_id}")

@@ -39,6 +39,12 @@ export default function RootLayout({
                   >
                     Labeling
                   </Link>
+                  <Link
+                    href="/review"
+                    className="rounded-full px-3 py-1.5 text-slate-300 transition hover:bg-white/[0.1] hover:text-white"
+                  >
+                    Review
+                  </Link>
                 </nav>
                 <LanguageSwitcher />
                 <ShutdownButton />

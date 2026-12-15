@@ -76,3 +76,19 @@ export interface NormalizedBox {
   w: number;
   h: number;
 }
+
+export interface BoundaryReviewRally {
+  clip_start: number;
+  clip_end: number;
+  desired_start: number;
+  desired_end: number;
+  good: boolean;
+  note: string;
+  updated_at?: string;
+}
+
+export interface BoundaryReviewData {
+  match_id: number;
+  updated_at: string | null;
+  rallies: Record<string, BoundaryReviewRally>;
+}

@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, Dict
 
 
 class MatchBase(BaseModel):
@@ -112,3 +112,16 @@ class DatasetCreate(BaseModel):
 class DatasetExport(BaseModel):
     val_ratio: float = 0.2
     seed: int = 42
+
+
+# --- Boundary review (offline tuning helper) ---
+
+class BoundaryReviewRally(BaseModel):
+    desired_start: float
+    desired_end: float
+    good: bool = False
+    note: str = ""
+
+
+class BoundaryReviewUpdate(BaseModel):
+    rallies: Dict[str, BoundaryReviewRally] = {}

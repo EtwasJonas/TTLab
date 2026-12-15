@@ -199,6 +199,16 @@ defaults: `head_strip=True`, `boundary_snap=False` (opt-in), `side_trim=True`,
 them for A/B. The snap mask always includes ≥ 1.0 table-heights of airspace regardless of
 `TTLAB_PLAY_ZONE` (boundary anchor must follow the ball in flight). 96 backend tests green.
 
+**Boundary review page (15.12.2026, branch `rally-boundaries`):** `/review` (nav "Review") lists
+all completed matches read-only and plays a cached H.264 preview padded 2 s before/after each
+current clip. User sets desired start/end, marks "good as-is" or adds a note; auto-save writes
+per-rally labels (`clip_start/end`, `desired_start/end`, `good`, `note`, `updated_at`) atomically
+to `data/boundary_review/match_{id}.json`. Previews are cached under
+`data/boundary_review/previews/`. Backend endpoints: `GET/PUT /api/boundary-review/{match_id}` and
+`GET /api/boundary-review/{match_id}/rallies/{rally_id}/preview`. DB and ground-truth rows are
+never modified. Labels feed the next boundary-quality tuning round. 101 backend tests green;
+frontend build/type check green.
+
 ### Known issues
 
 1. **False-positive rallies** — greatly reduced by bounce filter, rally gate and ML validation,
