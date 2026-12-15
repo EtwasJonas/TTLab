@@ -1198,6 +1198,398 @@
             "iou": 0.925
           }
         ]
+      },
+      "review": {
+        "detected": 88,
+        "tp": 76,
+        "fp": 12,
+        "fn": 21,
+        "precision": 0.864,
+        "recall": 0.784,
+        "f1": 0.822,
+        "matched_rejected": 3,
+        "boundaries": [
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.842
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -3.66,
+            "iou": 0.663
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.921
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -2.78,
+            "iou": 0.529
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.93,
+            "iou": 0.848
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.914
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -2.16,
+            "iou": 0.758
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.888
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.31,
+            "iou": 0.722
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.97,
+            "iou": 0.821
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.922
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.918
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.59,
+            "iou": 0.775
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -5.91,
+            "iou": 0.559
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.884
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.917
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -2.39,
+            "iou": 0.741
+          },
+          {
+            "start_offset": 1.6,
+            "end_offset": -4.03,
+            "iou": 0.531
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.87,
+            "iou": 0.779
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.893
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.82,
+            "iou": 0.783
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.868
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.922
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.894
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.59,
+            "iou": 0.89
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.56,
+            "iou": 0.667
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.923
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.872
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.22,
+            "iou": 0.928
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.32,
+            "iou": 0.795
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.89,
+            "iou": 0.67
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.28,
+            "iou": 0.733
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.904
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.923
+          },
+          {
+            "start_offset": 1.65,
+            "end_offset": -0.24,
+            "iou": 0.809
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.15,
+            "iou": 0.725
+          },
+          {
+            "start_offset": 1.42,
+            "end_offset": -0.2,
+            "iou": 0.748
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.884
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.925
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -2.07,
+            "iou": 0.764
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -4.16,
+            "iou": 0.637
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.52,
+            "iou": 0.897
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.66,
+            "iou": 0.795
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.92
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.924
+          },
+          {
+            "start_offset": 1.73,
+            "end_offset": -0.2,
+            "iou": 0.609
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.51,
+            "iou": 0.629
+          },
+          {
+            "start_offset": 1.65,
+            "end_offset": -2.39,
+            "iou": 0.664
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.919
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.873
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.76,
+            "iou": 0.781
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -2.24,
+            "iou": 0.62
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.913
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.27,
+            "iou": 0.693
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.887
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -2.39,
+            "iou": 0.741
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.864
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.27,
+            "iou": 0.827
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.909
+          },
+          {
+            "start_offset": 1.61,
+            "end_offset": -0.2,
+            "iou": 0.746
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -3.7,
+            "iou": 0.661
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -1.15,
+            "iou": 0.838
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.921
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.873
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.883
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.87
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -3.21,
+            "iou": 0.689
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.879
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.915
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.895
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.889
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -3.75,
+            "iou": 0.658
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.857
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.905
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.897
+          },
+          {
+            "start_offset": 0.4,
+            "end_offset": -0.2,
+            "iou": 0.925
+          }
+        ]
       }
     },
     "variant_diff": {
@@ -2080,6 +2472,293 @@
             "start_offset": 0.0,
             "end_offset": -7.68,
             "iou": 0.315
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 1.0
+          }
+        ]
+      },
+      "review": {
+        "detected": 65,
+        "tp": 55,
+        "fp": 10,
+        "fn": 17,
+        "precision": 0.846,
+        "recall": 0.764,
+        "f1": 0.803,
+        "matched_rejected": 10,
+        "boundaries": [
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": 0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": 0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.67,
+            "iou": 0.922
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -0.91,
+            "iou": 0.825
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -1.79,
+            "iou": 0.699
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.83,
+            "iou": 0.906
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -1.55,
+            "iou": 0.834
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -1.56,
+            "iou": 0.836
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 1.0
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -4.0,
+            "iou": 0.667
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": 0.0,
+            "iou": 0.998
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -4.0,
+            "iou": 0.667
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -0.77,
+            "iou": 0.867
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -2.59,
+            "iou": 0.755
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -3.12,
+            "iou": 0.506
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -0.0,
+            "iou": 0.998
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.0,
+            "iou": 1.0
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.59,
+            "iou": 0.925
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.0,
+            "iou": 1.0
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -1.25,
+            "iou": 0.865
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 1.0
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.0,
+            "iou": 0.998
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -2.29,
+            "iou": 0.708
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -2.49,
+            "iou": 0.603
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": 0.0,
+            "iou": 1.0
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -1.82,
+            "iou": 0.688
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 1.0
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": 0.0,
+            "iou": 0.998
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": 0.0,
+            "iou": 0.998
+          },
+          {
+            "start_offset": 1.07,
+            "end_offset": -0.0,
+            "iou": 0.866
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -1.58,
+            "iou": 0.638
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.22,
+            "iou": 0.973
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -2.56,
+            "iou": 0.682
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -0.0,
+            "iou": 0.998
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": -0.0,
+            "end_offset": -0.0,
+            "iou": 0.999
+          },
+          {
+            "start_offset": 0.0,
+            "end_offset": -3.21,
+            "iou": 0.714
           },
           {
             "start_offset": 0.0,

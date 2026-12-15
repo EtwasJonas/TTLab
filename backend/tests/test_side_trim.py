@@ -5,10 +5,17 @@ and bounce on the table) stays on one side. Positions are (x, y, t) in
 normalized display coordinates, just like the rally gate positions.
 """
 import numpy as np
+import pytest
 
 from app.rally_detection import RallyDetector
 
 TABLE = [(0.2, 0.4), (0.8, 0.4), (0.8, 0.6), (0.2, 0.6)]
+
+
+@pytest.fixture(autouse=True)
+def _enable_side_trim(detector):
+    detector.side_trim = True
+    detector.handling_tail = False
 
 
 def side_pos(times, sides):

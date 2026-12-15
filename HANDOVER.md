@@ -173,6 +173,33 @@ trimmed below min duration; M7 loses 1 dense all-same), tails shortened by ~0.4�
 so the old anchor still holds; measured variant appended as `variants.trimmed` in
 `boundary_results.json`.
 
+### Human-labeled boundary tuning (15.12.2026, branch `rally-boundaries`)
+
+User reviewed 37 clips needing changes + 7 good-as-is across matches 7 and 11 (44 labels stored
+locally in `data/boundary_review/`, never committed). Analysis: clip starts were mostly right
+(match 11 all 12, match 7 24 of 32), but ends ran long with post-rally ball handling (+1.90 s mean
+over desired end). ML positions filtered to the table plate (`TTLAB_PLAY_ZONE=0.0`) were too sparse
+on reviewed clips for side trim; side trim only fired rarely and could cut real long rallies.
+
+- **Relaxed handling-tail filter (Phase 1, default on).** After the strict bounce/head strip,
+  `_strip_handling_tail` removes a suffix of at least 3 peaks whose consecutive intervals and
+  heights decay monotonically within tolerances (interval <= 1.05x previous, height <= 1.15x
+  previous), keeping at least 2 peaks and 0.15 s. Calibrated on the human labels.
+- **Max rally duration 12 s -> 8 s** (`max_rally_duration=8.0`). Longest desired label rally was
+  8.55 s; the cap trims merged handling tails without affecting normal rallies.
+- **Side-change trim default off** (`side_trim=False`, opt-in); added a density guard
+  (`len(positions)*2 >= len(times)`) so sparse tracking never trims. Code/tests remain for A/B.
+
+| Label end error vs desired end (44 clips) | MAE | Bias | Within 0.5 s | Within 1 s | Good clips MAE |
+|---|---|---|---|---|---|
+| Stored clips (before tuning) | 1.89 s | +1.89 s | 25 % | 36 % | 0.00 s |
+| New default (handling tail + 8 s cap) | **1.21 s** | +1.08 s | **43 %** | **59 %** | 0.00 s |
+
+GT presence (old GT windows only reliable for presence): match 2 P 0.864 / R 0.784 / F1 **0.822**,
+match 7 P 0.846 / R 0.764 / F1 **0.803** (recall unchanged vs side-trim default, precision up).
+The measurement harness pins legacy flags for baseline/snapped/trimmed and appends
+`variants.review` in `boundary_results.json`.
+
 ### Highlight rules
 
 A rally is a highlight if **duration ≥ 10 s OR impact sounds ≥ 24 OR score ≥ 0.9 × match
@@ -194,10 +221,11 @@ the rules without re-analysis.
 **Branch `rally-boundaries` (10.12.2026, PR open, not merged):** P1 (boundary metrics) + P7
 (boundary snapping + head-strip) + side-change trim (14.12.2026) implemented and measured —
 results in § 4 and `backend/tests/phase2_verification/boundary_results.json`. `RallyDetector`
-defaults: `head_strip=True`, `boundary_snap=False` (opt-in), `side_trim=True`,
-`one_side_timeout=1.5`; all are plain attributes (no env vars) and the measurement harness flips
-them for A/B. The snap mask always includes ≥ 1.0 table-heights of airspace regardless of
-`TTLAB_PLAY_ZONE` (boundary anchor must follow the ball in flight). 96 backend tests green.
+defaults: `head_strip=True`, `boundary_snap=False` (opt-in), `side_trim=False` (opt-in),
+`one_side_timeout=1.5`, `handling_tail=True`, `max_rally_duration=8.0`; all are plain attributes
+(no env vars) and the measurement harness flips them for A/B. The snap mask always includes ≥ 1.0
+table-heights of airspace regardless of `TTLAB_PLAY_ZONE` (boundary anchor must follow the ball in
+flight). 114 backend tests green.
 
 **Boundary review page (15.12.2026, branch `rally-boundaries`):** `/review` (nav "Review") lists
 all completed matches read-only and plays a cached H.264 preview padded 2 s before/after each
@@ -212,8 +240,8 @@ on a 10 s clip.
 Backend endpoints: `GET/PUT /api/boundary-review/{match_id}`,
 `GET /api/boundary-review/{match_id}/rallies/{rally_id}/preview` and
 `GET /api/boundary-review/{match_id}/rallies/{rally_id}/ball-track`. DB and ground-truth rows are
-never modified. Labels feed the next boundary-quality tuning round. 103 backend tests green;
-frontend build/type check green.
+never modified. The first 44 labels informed the 15.12.2026 boundary tuning above. 114 backend
+tests green; frontend build/type check green.
 
 ### Known issues
 

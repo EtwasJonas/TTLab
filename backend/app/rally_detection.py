@@ -82,7 +82,7 @@ class RallyDetector:
         self.min_rally_duration = 2.5  # Reduced from 3.5 to catch shorter rallies
         self.rally_buffer_start = 0.8  # Reduced from 1.2
         self.rally_buffer_end = 0.3  # Reduced from 0.5
-        self.max_rally_duration = 12.0  # Reduced from 15.0
+        self.max_rally_duration = 8.0
         self.table_roi_weight = 0.8  # Weight for table ROI in motion detection
         self.group_gap = 1.25  # Max gap between impacts within one rally
         # A freely bouncing ball (picked up and thrown over the table, or
@@ -92,6 +92,13 @@ class RallyDetector:
         self.bounce_height_decay = 0.95
         self.bounce_interval_decay = 0.85
         self.bounce_entry_ratio = 0.9
+        # Relaxed tail filter calibrated on human boundary labels: slower
+        # handling bounces decay in gap/loudness only roughly, so the strict
+        # bounce filter above misses them. Plain attribute for A/B measurement.
+        self.handling_tail = True
+        self.handling_tail_interval_tolerance = 1.05
+        self.handling_tail_height_tolerance = 1.15
+        self.handling_tail_min_peaks = 3
         # P7 boundary quality: the fixed buffers above stay the inner
         # anchor, but the clip boundary may extend OUTWARD up to these
         # extra seconds when the ball is actually visible over the table
@@ -114,8 +121,10 @@ class RallyDetector:
         self.boundary_snap = False
         # A real rally alternates table sides; when the ball stays on one
         # side longer than this, it is post-rally handling (pick up and
-        # bounce on the table). Only active with ML positions.
-        self.side_trim = True
+        # bounce on the table). Opt-in: on human-reviewed clips ML plate
+        # positions are too sparse to fire reliably; the tail filter above
+        # replaces it by default. Kept as an A/B switch.
+        self.side_trim = False
         self.one_side_timeout = 1.5
         # Highlight heuristics: impact sounds include both the hit and the
         # table bounce (~2 sounds per ball contact), so "many impacts" means
@@ -594,6 +603,41 @@ class RallyDetector:
                 return times[:start + 1], heights[:start + 1], True
         return times, heights, False
 
+    def _strip_handling_tail(
+        self,
+        times: List[float],
+        heights: List[float],
+    ) -> Tuple[List[float], List[float], bool]:
+        """Strip a slowly decaying post-rally handling tail.
+
+        Slower than a free bounce: gaps and loudness only roughly shrink, so
+        the strict bounce filter above misses it. Cuts the earliest suffix of
+        at least handling_tail_min_peaks impacts whose gaps and heights do not
+        grow beyond the tolerances, keeping at least 2 impacts and 0.15 s.
+        """
+        if not self.handling_tail:
+            return times, heights, False
+        n = len(times)
+        min_peaks = max(2, self.handling_tail_min_peaks)
+        for start in range(2, n - min_peaks + 1):
+            tail_t = times[start:]
+            gaps = [tail_t[i + 1] - tail_t[i] for i in range(len(tail_t) - 1)]
+            if any(
+                gaps[i + 1] > self.handling_tail_interval_tolerance * gaps[i]
+                for i in range(len(gaps) - 1)
+            ):
+                continue
+            tail_h = heights[start:]
+            if any(
+                tail_h[i + 1] > self.handling_tail_height_tolerance * tail_h[i]
+                for i in range(len(tail_h) - 1)
+            ):
+                continue
+            kept = times[:start]
+            if len(kept) >= 2 and kept[-1] - kept[0] >= 0.15:
+                return kept, heights[:start], True
+        return times, heights, False
+
     def _strip_serve_head(
         self,
         times: List[float],
@@ -692,11 +736,14 @@ class RallyDetector:
             if self.head_strip:
                 group_times, group_heights, head_trimmed = self._strip_serve_head(group_times, group_heights)
                 head_trimmed_groups += int(head_trimmed)
-            if tail_trimmed or head_trimmed:
+            handling_trimmed = False
+            if self.handling_tail:
+                group_times, group_heights, handling_trimmed = self._strip_handling_tail(group_times, group_heights)
+            if tail_trimmed or head_trimmed or handling_trimmed:
                 if len(group_times) < 2 or group_times[-1] - group_times[0] < 0.15:
                     discarded_groups += 1
                     continue
-                trimmed_groups += int(tail_trimmed)
+                trimmed_groups += int(tail_trimmed or handling_trimmed)
             pending.append((group_times, group_heights))
 
         # Phase 2: ball validation, parallel ACROSS groups (a group only has
@@ -800,14 +847,16 @@ class RallyDetector:
         ball's half). When collected positions show the ball staying on
         the same side longer than one_side_timeout, that tail is ball
         handling, not rally: keep peaks up to timeout after the last side
-        change. A group that never changes sides with dense tracking (at
-        least half the peaks) is pure handling -> None (drop); sparse
-        tracking may just mean the ball was outside the camera/table, so
-        keep it unchanged. Inactive without positions (heuristic detector)
-        or table. Returns the kept prefix of times, or None to drop.
+        change. Only groups with dense tracking (at least half the peaks)
+        are considered; sparse tracking may just mean the ball was outside
+        the camera/table, so keep it unchanged. A densely tracked group
+        that never changes sides is pure handling -> None (drop). Inactive
+        without positions (heuristic detector) or table. Returns the kept
+        prefix of times, or None to drop.
         """
         if (not self.side_trim or not positions or len(positions) < 2
-                or not table_points or len(table_points) != 4):
+                or not table_points or len(table_points) != 4
+                or len(positions) * 2 < len(times)):
             return times
         xs = [p[0] for p in table_points]
         ys = [p[1] for p in table_points]
@@ -825,7 +874,7 @@ class RallyDetector:
         if ordered[-1][2] - t_switch <= self.one_side_timeout:
             return times
         if start == 0:
-            return None if len(positions) * 2 >= len(times) else times
+            return None
         cutoff = t_switch + self.one_side_timeout
         trimmed = [t for t in times if t < cutoff]
         if len(trimmed) < 2 or trimmed[-1] - trimmed[0] < 0.15:

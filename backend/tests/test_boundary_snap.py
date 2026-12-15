@@ -104,6 +104,7 @@ class TestWiring:
     def _run(self, detector, head_strip, snap, table_points=None):
         detector.head_strip = head_strip
         detector.boundary_snap = snap
+        detector.handling_tail = False
         return detector._rallies_from_audio_peaks(
             np.array(self.PEAKS_T),
             np.array(self.PEAKS_H),
