@@ -13,7 +13,7 @@ dupliziert - siehe HANDOVER.md "Technical debt"):
        snapped:  head_strip=True,  boundary_snap=True,  side_trim=False (P7)
        trimmed:  head_strip=True,  boundary_snap=False, side_trim=True
        review:   head_strip=True,  boundary_snap=False, side_trim=False,
-                 handling_tail=True, max_duration=8.0 (new default)
+                 handling_tail=True (new default, no duration cap)
   3. Vergleich gegen die User-Ground-Truth (matches.rallies,
      validation_status): accepted = echter Ballwechsel, rejected =
      keiner. Match-Regel: Zeit-Ueberlappung >= 20 % des kuerzeren
@@ -112,27 +112,23 @@ def peaks_like_pipeline(detector, motion, fps, onset, times):
 
 
 def detect_variant(detector, video_path, table_points, peak_times, peak_heights, combined, tres,
-                   head_strip, snap, side_trim=False, handling_tail=False, max_duration=12.0):
+                   head_strip, snap, side_trim=False, handling_tail=False):
     detector.head_strip = head_strip
     detector.boundary_snap = snap
     detector.side_trim = side_trim
     detector.handling_tail = handling_tail
-    detector.max_rally_duration = max_duration
     ball_workers = max(1, (os.cpu_count() or 4) - 1)
     t0 = time.time()
     candidates = detector._rallies_from_audio_peaks(
         peak_times, peak_heights, combined, tres,
         video_path, table_points, ball_workers, None, ml_detector,
     )
-    # Post-Filter wie in detect_rallies (Dauer-Clamp + Mindestdauer)
+    # Post-Filter wie in detect_rallies (Mindestdauer)
     out = []
     for cand in candidates:
         start, end, score = cand[:3]
         impact = int(cand[3]) if len(cand) > 3 else 0
         duration = end - start
-        if duration > detector.max_rally_duration:
-            end = start + detector.max_rally_duration
-            duration = detector.max_rally_duration
         if duration >= detector.min_rally_duration:
             out.append((start, end, impact))
     tag = "review" if handling_tail else ("trimmed" if side_trim else ("snapped" if snap else "baseline"))
@@ -239,7 +235,7 @@ for match_id, tag in MATCHES:
     snap = detect_variant(detector, video, points, peak_times, peak_heights, combined, tres, True, True)
     trimmed = detect_variant(detector, video, points, peak_times, peak_heights, combined, tres, True, False, True)
     review = detect_variant(detector, video, points, peak_times, peak_heights, combined, tres,
-                            True, False, handling_tail=True, max_duration=8.0)
+                            True, False, handling_tail=True)
 
     base_m = evaluate(base, gt)
     snap_m = evaluate(snap, gt)

@@ -65,7 +65,7 @@ class TestDefaultsAndWiring:
     def test_new_defaults(self, detector):
         assert detector.handling_tail is True
         assert detector.side_trim is False
-        assert detector.max_rally_duration == 8.0
+        assert not hasattr(detector, "max_rally_duration")
 
     def test_filter_disabled(self, detector):
         detector.handling_tail = False

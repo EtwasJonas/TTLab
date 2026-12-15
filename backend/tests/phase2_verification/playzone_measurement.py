@@ -95,15 +95,12 @@ def detect_with_factor(detector, video_path, table_points, peak_times, peak_heig
         peak_times, peak_heights, combined, tres,
         video_path, table_points, ball_workers, None, HeuristicBallDetector(),
     )
-    # Post-Filter wie in detect_rallies (Dauer-Clamp + Mindestdauer)
+    # Post-Filter wie in detect_rallies (Mindestdauer)
     out = []
     for cand in candidates:
         start, end, score = cand[:3]
         impact = int(cand[3]) if len(cand) > 3 else 0
         duration = end - start
-        if duration > detector.max_rally_duration:
-            end = start + detector.max_rally_duration
-            duration = detector.max_rally_duration
         if duration >= detector.min_rally_duration:
             out.append((start, end, impact))
     print(f"    Faktor {factor}: {len(out)} Rallys ({time.time()-t0:.0f}s)")

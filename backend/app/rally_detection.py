@@ -82,7 +82,6 @@ class RallyDetector:
         self.min_rally_duration = 2.5  # Reduced from 3.5 to catch shorter rallies
         self.rally_buffer_start = 0.8  # Reduced from 1.2
         self.rally_buffer_end = 0.3  # Reduced from 0.5
-        self.max_rally_duration = 8.0
         self.table_roi_weight = 0.8  # Weight for table ROI in motion detection
         self.group_gap = 1.25  # Max gap between impacts within one rally
         # A freely bouncing ball (picked up and thrown over the table, or
@@ -506,9 +505,6 @@ class RallyDetector:
 
             # Dynamic duration check - don't artificially extend short rallies
             actual_duration = end - start
-            if actual_duration > self.max_rally_duration:
-                end = start + self.max_rally_duration
-                actual_duration = self.max_rally_duration
 
             # Only accept rallies with minimum duration
             if actual_duration >= self.min_rally_duration:
@@ -811,10 +807,6 @@ class RallyDetector:
             start = max(0.0, group_times[0] - self.rally_buffer_start)
             end = group_times[-1] + self.rally_buffer_end
             start, end = self._apply_boundary_snap(start, end, found_start, found_end)
-
-            # Cap at max duration
-            if end - start > self.max_rally_duration:
-                end = start + self.max_rally_duration
 
             start_index = max(0, int(start / time_resolution))
             end_index = min(len(combined_scores), int(end / time_resolution) + 1)
@@ -1322,7 +1314,7 @@ class RallyDetector:
                 duration = rally_end - rally_start
 
                 # Don't artificially extend - use actual duration
-                if duration >= self.min_rally_duration and duration <= self.max_rally_duration:
+                if duration >= self.min_rally_duration:
                     avg_score = float(np.mean(smoothed[int(rally_start/time_resolution):int(rally_end/time_resolution)]))
                     rally_segments.append((rally_start, rally_end, avg_score, 0))
 
@@ -1332,7 +1324,7 @@ class RallyDetector:
         if in_rally:
             rally_end = len(scores) * time_resolution
             duration = rally_end - rally_start
-            if duration >= self.min_rally_duration and duration <= self.max_rally_duration:
+            if duration >= self.min_rally_duration:
                 avg_score = float(np.mean(smoothed[int(rally_start/time_resolution):]))
                 rally_segments.append((rally_start, rally_end, avg_score, 0))
 

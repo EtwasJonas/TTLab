@@ -117,9 +117,6 @@ def detect_with(detector, ball_detector, video_path, points, peaks, factor):
         start, end, score = cand[:3]
         impact = int(cand[3]) if len(cand) > 3 else 0
         duration = end - start
-        if duration > detector.max_rally_duration:
-            end = start + detector.max_rally_duration
-            duration = detector.max_rally_duration
         if duration >= detector.min_rally_duration:
             rallies.append((start, end, impact))
     print(f"    {time.time() - t0:.0f}s -> {len(rallies)} Rallys")

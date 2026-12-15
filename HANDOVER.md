@@ -185,18 +185,21 @@ on reviewed clips for side trim; side trim only fired rarely and could cut real 
   `_strip_handling_tail` removes a suffix of at least 3 peaks whose consecutive intervals and
   heights decay monotonically within tolerances (interval <= 1.05x previous, height <= 1.15x
   previous), keeping at least 2 peaks and 0.15 s. Calibrated on the human labels.
-- **Max rally duration 12 s -> 8 s** (`max_rally_duration=8.0`). Longest desired label rally was
-  8.55 s; the cap trims merged handling tails without affecting normal rallies.
+- **No clip duration cap (15.12.2026, user decision).** `max_rally_duration` was removed entirely.
+  An 8 s cap had helped the labels (MAE 1.21 s) but silently cut long real rallies, so the pipeline
+  never truncates clips.
 - **Side-change trim default off** (`side_trim=False`, opt-in); added a density guard
   (`len(positions)*2 >= len(times)`) so sparse tracking never trims. Code/tests remain for A/B.
 
 | Label end error vs desired end (44 clips) | MAE | Bias | Within 0.5 s | Within 1 s | Good clips MAE |
 |---|---|---|---|---|---|
 | Stored clips (before tuning) | 1.89 s | +1.89 s | 25 % | 36 % | 0.00 s |
-| New default (handling tail + 8 s cap) | **1.21 s** | +1.08 s | **43 %** | **59 %** | 0.00 s |
+| New default (handling tail, no duration cap) | **1.56 s** | +1.44 s | **39 %** | **50 %** | 0.00 s |
 
-GT presence (old GT windows only reliable for presence): match 2 P 0.864 / R 0.784 / F1 **0.822**,
-match 7 P 0.846 / R 0.764 / F1 **0.803** (recall unchanged vs side-trim default, precision up).
+GT presence (old GT windows only reliable for presence, no duration cap): match 2 P 0.738 /
+R 0.784 / F1 **0.760**, match 7 P 0.836 / R 0.778 / F1 **0.806**. Removing the cap exposes
+long merged handling groups as false positives on match 2 (15 extra FP) while recovering one
+accepted rally on match 7; recall stays at or above the previous default.
 The measurement harness pins legacy flags for baseline/snapped/trimmed and appends
 `variants.review` in `boundary_results.json`.
 
@@ -222,7 +225,7 @@ the rules without re-analysis.
 (boundary snapping + head-strip) + side-change trim (14.12.2026) implemented and measured —
 results in § 4 and `backend/tests/phase2_verification/boundary_results.json`. `RallyDetector`
 defaults: `head_strip=True`, `boundary_snap=False` (opt-in), `side_trim=False` (opt-in),
-`one_side_timeout=1.5`, `handling_tail=True`, `max_rally_duration=8.0`; all are plain attributes
+`one_side_timeout=1.5`, `handling_tail=True` (no duration cap); all are plain attributes
 (no env vars) and the measurement harness flips them for A/B. The snap mask always includes ≥ 1.0
 table-heights of airspace regardless of `TTLAB_PLAY_ZONE` (boundary anchor must follow the ball in
 flight). 114 backend tests green.
@@ -359,10 +362,10 @@ Research basis (10.12.2026, checked via Exa):
   (drop peaks below a threshold before grouping, or weight the group score). Directly attacks the
   bad-light problem: low-confidence detections stop creating fake groups. Small change, measurable
   with the existing harness.
-- **P6 – Long-rally handling.** Rallies are truncated at 12 s (`max_rally_duration`); the tail of
-  a real 20 s rally is silently lost. Raise the cap (~20–25 s) or split long groups at internal
-  pauses; also consider a gap tolerance that grows with an established rally (one lost peak splits
-  real rallies today, `group_gap=1.25` fixed).
+- **P6 – Long-rally handling.** The duration cap is removed (15.12.2026): long rallies are no
+  longer truncated. Next step: split long groups at internal pauses; also consider a gap tolerance
+  that grows with an established rally (one lost peak splits real rallies today, `group_gap=1.25`
+  fixed).
 - **P7 – Boundary snapping + head-strip. DONE (10.12.2026, branch `rally-boundaries`).**
   `_snap_rally_boundaries` scans a strip strictly OUTSIDE the buffer anchors (start
   `[first_peak−1.6, first_peak−0.8]`, end `[last_peak+0.3, last_peak+1.2]`) for the outermost
