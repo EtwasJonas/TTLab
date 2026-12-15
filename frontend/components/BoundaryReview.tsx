@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "../lib/LanguageContext";
 import { t } from "../lib/translations";
 import { apiUrl } from "../lib/api";
-import type { BoundaryReviewData, BoundaryReviewRally, Match, Rally } from "../lib/types";
+import type { BallTrackData, BoundaryReviewData, BoundaryReviewRally, Match, Rally } from "../lib/types";
 
 const PREVIEW_PADDING = 2.0;
 
@@ -83,6 +83,11 @@ export default function BoundaryReview() {
   const [error, setError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [playingSelection, setPlayingSelection] = useState(false);
+  const [showBallMarker, setShowBallMarker] = useState(true);
+  const [ballTrack, setBallTrack] = useState<BallTrackData | null>(null);
+  const [ballTrackLoading, setBallTrackLoading] = useState(false);
+  const [ballTrackError, setBallTrackError] = useState(false);
+  const [videoAspect, setVideoAspect] = useState<number | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -234,7 +239,56 @@ export default function BoundaryReview() {
     if (!previewUrl) return;
     setLoadingVideo(true);
     setPlayingSelection(false);
+    setVideoAspect(null);
   }, [previewUrl]);
+
+  useEffect(() => {
+    if (!showBallMarker || matchId === null || !currentRally) {
+      setBallTrack(null);
+      setBallTrackLoading(false);
+      setBallTrackError(false);
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    setBallTrack(null);
+    setBallTrackLoading(true);
+    setBallTrackError(false);
+    fetch(apiUrl(`/api/boundary-review/${matchId}/rallies/${currentRally.id}/ball-track`), {
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return (await response.json()) as BallTrackData;
+      })
+      .then((data) => {
+        if (!cancelled) setBallTrack(data);
+      })
+      .catch((e) => {
+        if (cancelled || (e instanceof DOMException && e.name === "AbortError")) return;
+        setBallTrackError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setBallTrackLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showBallMarker, matchId, currentRally?.id, currentRally?.start_time, currentRally?.end_time]);
+
+  const ballMarkerPoint = useMemo(() => {
+    if (!showBallMarker || !ballTrack || ballTrack.points.length === 0) return null;
+    const step = ballTrack.step > 0 ? ballTrack.step : 0.1;
+    const index = Math.max(
+      0,
+      Math.min(ballTrack.points.length - 1, Math.round(currentTime / step))
+    );
+    const point = ballTrack.points[index];
+    if (!point || point.x === null || point.y === null) return null;
+    return point;
+  }, [showBallMarker, ballTrack, currentTime]);
 
   const updateReview = (patch: Partial<BoundaryReviewRally>) => {
     if (!currentRally || !currentReview || matchId === null) return;
@@ -525,7 +579,17 @@ export default function BoundaryReview() {
                 </div>
               </div>
 
-              <div className="overflow-hidden rounded-xl border border-white/10 bg-black">
+              <div
+                className="relative mx-auto w-full overflow-hidden rounded-xl border border-white/10 bg-black"
+                style={
+                  videoAspect
+                    ? {
+                        aspectRatio: `${videoAspect}`,
+                        maxWidth: `${62 * videoAspect}vh`,
+                      }
+                    : undefined
+                }
+              >
                 <video
                   key={`${matchId}-${currentRally.id}-${previewUrl}`}
                   ref={videoRef}
@@ -533,10 +597,13 @@ export default function BoundaryReview() {
                   controls
                   playsInline
                   preload="metadata"
-                  className="max-h-[62vh] w-full"
+                  className={videoAspect ? "h-full w-full object-contain" : "max-h-[62vh] w-full"}
                   onLoadedMetadata={() => {
                     const video = videoRef.current;
                     if (video) {
+                      if (video.videoWidth > 0 && video.videoHeight > 0) {
+                        setVideoAspect(video.videoWidth / video.videoHeight);
+                      }
                       const rel = Math.max(0, currentReview.desired_start - previewStart);
                       const max = Number.isFinite(video.duration) ? video.duration : rel;
                       video.currentTime = Math.min(rel, max);
@@ -562,10 +629,50 @@ export default function BoundaryReview() {
                     setError(t(language, "review.error.preview"));
                   }}
                 />
+                {showBallMarker && ballMarkerPoint && (
+                  <div
+                    className="pointer-events-none absolute z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
+                    style={{
+                      left: `${ballMarkerPoint.x! * 100}%`,
+                      top: `${ballMarkerPoint.y! * 100}%`,
+                    }}
+                  >
+                    <div className="relative flex h-10 w-10 items-center justify-center">
+                      <div className="absolute inset-0 rounded-full border-2 border-yellow-300 shadow-[0_0_12px_rgba(253,224,71,0.95)]" />
+                      <div className="absolute left-1/2 top-0 h-2 w-0.5 -translate-x-1/2 bg-yellow-300" />
+                      <div className="absolute bottom-0 left-1/2 h-2 w-0.5 -translate-x-1/2 bg-yellow-300" />
+                      <div className="absolute left-0 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-yellow-300" />
+                      <div className="absolute right-0 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-yellow-300" />
+                      <div className="h-1.5 w-1.5 rounded-full bg-yellow-300" />
+                    </div>
+                    <span className="mt-0.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-medium text-yellow-200">
+                      ML {Math.round((ballMarkerPoint.conf ?? 0) * 100)}%
+                    </span>
+                  </div>
+                )}
               </div>
               {loadingVideo && (
                 <div className="mt-1 text-xs text-slate-400">
                   {t(language, "review.loading_video")}
+                </div>
+              )}
+              {showBallMarker && (
+                <div className="mt-1 text-xs">
+                  {ballTrackLoading ? (
+                    <span className="text-yellow-300/80">
+                      {t(language, "review.ball_marker.loading")}
+                    </span>
+                  ) : ballTrackError ? (
+                    <span className="text-red-400">{t(language, "review.ball_marker.error")}</span>
+                  ) : ballTrack && ballMarkerPoint ? (
+                    <span className="text-yellow-200">
+                      {t(language, "review.ball_marker.detected", {
+                        conf: `${Math.round((ballMarkerPoint.conf ?? 0) * 100)}%`,
+                      })}
+                    </span>
+                  ) : ballTrack ? (
+                    <span className="text-slate-400">{t(language, "review.ball_marker.none")}</span>
+                  ) : null}
                 </div>
               )}
 
@@ -634,6 +741,24 @@ export default function BoundaryReview() {
                   className="rounded-lg bg-white/[0.08] px-3 py-2 text-sm text-slate-100 hover:bg-white/[0.14]"
                 >
                   {t(language, "review.forward_step")}
+                </button>
+                <button
+                  onClick={() => setShowBallMarker((visible) => !visible)}
+                  className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition ${
+                    showBallMarker
+                      ? "border border-yellow-400/40 bg-yellow-400/15 text-yellow-200"
+                      : "bg-white/[0.08] text-slate-300 hover:bg-white/[0.14]"
+                  }`}
+                  title={t(language, "review.ball_marker")}
+                >
+                  <span
+                    className={`inline-block h-2.5 w-2.5 rounded-full ${
+                      showBallMarker
+                        ? "bg-yellow-300 shadow-[0_0_8px_rgba(253,224,71,0.9)]"
+                        : "bg-slate-500"
+                    }`}
+                  />
+                  {t(language, "review.ball_marker")}
                 </button>
               </div>
 

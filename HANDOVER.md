@@ -204,9 +204,15 @@ all completed matches read-only and plays a cached H.264 preview padded 2 s befo
 current clip. User sets desired start/end, marks "good as-is" or adds a note; auto-save writes
 per-rally labels (`clip_start/end`, `desired_start/end`, `good`, `note`, `updated_at`) atomically
 to `data/boundary_review/match_{id}.json`. Previews are cached under
-`data/boundary_review/previews/`. Backend endpoints: `GET/PUT /api/boundary-review/{match_id}` and
-`GET /api/boundary-review/{match_id}/rallies/{rally_id}/preview`. DB and ground-truth rows are
-never modified. Labels feed the next boundary-quality tuning round. 101 backend tests green;
+`data/boundary_review/previews/`. The optional ML ball marker (on by default, toggle in controls)
+runs the ONNX detector over the preview at ~8 fps and overlays a yellow ring + confidence on the
+current video frame; misses show "No ball detected". Tracks are cached next to the preview as
+`.mp4.track.json` (invalidated when the model file changes) and the first computation takes ~5 s
+on a 10 s clip.
+Backend endpoints: `GET/PUT /api/boundary-review/{match_id}`,
+`GET /api/boundary-review/{match_id}/rallies/{rally_id}/preview` and
+`GET /api/boundary-review/{match_id}/rallies/{rally_id}/ball-track`. DB and ground-truth rows are
+never modified. Labels feed the next boundary-quality tuning round. 103 backend tests green;
 frontend build/type check green.
 
 ### Known issues

@@ -191,6 +191,11 @@ export const translations = {
     'review.error.preview': 'Vorschau-Clip konnte nicht geladen werden.',
     'review.shortcuts': 'Tastatur: Leertaste = Play/Pause, [ = Start, ] = Ende, G = Passt so, Bild↑/Bild↓ = vorheriger/nächster Ballwechsel',
     'review.source_notice': 'Datenbank und gespeicherte Clips werden nicht verändert.',
+    'review.ball_marker': 'ML-Ballmarkierung',
+    'review.ball_marker.loading': 'ML-Ballmarkierung wird berechnet ...',
+    'review.ball_marker.error': 'ML-Ballmarkierung konnte nicht geladen werden.',
+    'review.ball_marker.none': 'Kein Ball erkannt',
+    'review.ball_marker.detected': 'Ball erkannt (Konfidenz {conf})',
   },
   
   en: {
@@ -383,6 +388,11 @@ export const translations = {
     'review.error.preview': 'Could not load preview clip.',
     'review.shortcuts': 'Keyboard: Space = play/pause, [ = start, ] = end, G = good as-is, PageUp/PageDown = previous/next rally',
     'review.source_notice': 'The database and stored clips are not modified.',
+    'review.ball_marker': 'ML ball marker',
+    'review.ball_marker.loading': 'Computing ML ball marker ...',
+    'review.ball_marker.error': 'Could not load ML ball marker.',
+    'review.ball_marker.none': 'No ball detected',
+    'review.ball_marker.detected': 'Ball detected (confidence {conf})',
   },
 };
 

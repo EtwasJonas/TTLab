@@ -655,6 +655,38 @@ async def get_boundary_review_preview(
     return FileResponse(path, media_type="video/mp4")
 
 
+@app.get("/api/boundary-review/{match_id}/rallies/{rally_id}/ball-track")
+async def get_boundary_review_ball_track(
+    match_id: int, rally_id: int, db: AsyncSession = Depends(get_db)
+):
+    match = await _get_match_or_404(match_id, db)
+    result = await db.execute(
+        select(Rally).where(Rally.id == rally_id, Rally.match_id == match_id)
+    )
+    rally = result.scalar_one_or_none()
+    if not rally:
+        raise HTTPException(status_code=404, detail="Ballwechsel nicht gefunden")
+    if not match.file_path or not os.path.exists(match.file_path):
+        raise HTTPException(status_code=404, detail="Videodatei nicht gefunden")
+
+    start, end = boundary_review.preview_bounds(rally.start_time, rally.end_time, match.duration)
+    try:
+        preview_file = await asyncio.to_thread(
+            boundary_review.ensure_preview_clip,
+            match.file_path,
+            match_id,
+            rally_id,
+            start,
+            end,
+        )
+        track = await asyncio.to_thread(boundary_review.ensure_ball_track, preview_file)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"ML-Balltrack konnte nicht erstellt werden: {e}"
+        )
+    return {"match_id": match_id, "rally_id": rally_id, **track}
+
+
 @app.delete("/api/matches/{match_id}")
 async def delete_match(match_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Match).where(Match.id == match_id))

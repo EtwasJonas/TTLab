@@ -92,3 +92,23 @@ export interface BoundaryReviewData {
   updated_at: string | null;
   rallies: Record<string, BoundaryReviewRally>;
 }
+
+export interface BallTrackPoint {
+  t: number;
+  x: number | null;
+  y: number | null;
+  w?: number;
+  h?: number;
+  conf?: number;
+  count?: number;
+}
+
+export interface BallTrackData {
+  match_id: number;
+  rally_id: number;
+  step: number;
+  fps: number;
+  duration: number | null;
+  model: { name: string; mtime: number };
+  points: BallTrackPoint[];
+}
