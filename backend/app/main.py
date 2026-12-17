@@ -1,10 +1,10 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Request
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, or_, select
 from typing import List, Tuple
 import os
 import sys
@@ -24,7 +24,6 @@ from app.schemas import (
     MatchResponse,
     RallyResponse,
     RallyDetectionResponse,
-    ProcessingStatus,
     MatchUpdate,
     RallyUpdate,
     AnnotationCreate,
@@ -39,6 +38,11 @@ from dotenv import load_dotenv
 load_dotenv()
 
 UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1 MB chunks so large videos don't fill RAM
+
+# Matches whose analysis job was started and has not finished yet. The DB
+# status alone has a pending window where a second request could start a
+# second job for the same match.
+_running_analyses: set[int] = set()
 
 # Projektstamm (backend/app -> zwei Ebenen hoch) - Basis fuer alle
 # absoluten Daten-Pfade und das Shutdown-Skript.
@@ -151,6 +155,13 @@ def start_analysis_job(match_id: int, mode: str = "background"):
 
 
 def process_match_background_sync(match_id: int, mode: str = "background"):
+    try:
+        _run_analysis(match_id, mode)
+    finally:
+        _running_analyses.discard(match_id)
+
+
+def _run_analysis(match_id: int, mode: str = "background"):
     cpu_count = os.cpu_count() or 4
     if mode == "performance":
         # Full power: all cores minus one, every frame at full resolution.
@@ -396,16 +407,6 @@ async def export_all_rallies_video(match_id: int, fast: bool = False, db: AsyncS
     return await _export_match_video(match_id, db, highlights_only=False, fast=fast)
 
 
-def _clip_payload(rally: Rally, base_url: str) -> dict:
-    return {
-        "id": rally.id,
-        "start_time": rally.start_time,
-        "end_time": rally.end_time,
-        "url": f"{base_url}/api/clips/{rally.clip_filename}",
-        "duration": rally.duration,
-    }
-
-
 async def _collect_rally_clips(
     match_id: int,
     db: AsyncSession,
@@ -432,32 +433,6 @@ async def _collect_rally_clips(
     return match, rallies
 
 
-@app.get("/api/matches/{match_id}/download-all-rallies")
-async def download_all_rallies(match_id: int, request: Request, db: AsyncSession = Depends(get_db)):
-    """Download all rallies as individual clips or combined video."""
-    match, rallies = await _collect_rally_clips(match_id, db, highlights_only=False)
-    base_url = str(request.base_url).rstrip('/')
-    return {
-        "match_id": match_id,
-        "filename": match.original_filename,
-        "clips": [_clip_payload(rally, base_url) for rally in rallies],
-        "total": len(rallies),
-    }
-
-
-@app.get("/api/matches/{match_id}/download-highlights")
-async def download_highlights(match_id: int, request: Request, db: AsyncSession = Depends(get_db)):
-    """Download only highlighted rallies."""
-    match, rallies = await _collect_rally_clips(match_id, db, highlights_only=True)
-    base_url = str(request.base_url).rstrip('/')
-    return {
-        "match_id": match_id,
-        "filename": match.original_filename,
-        "highlights": [_clip_payload(rally, base_url) for rally in rallies],
-        "total": len(rallies),
-    }
-
-
 @app.post("/api/matches/{match_id}/analyze", response_model=dict)
 async def start_analysis(match_id: int, mode: str = "background", db: AsyncSession = Depends(get_db)):
     if mode not in {"background", "performance"}:
@@ -465,18 +440,29 @@ async def start_analysis(match_id: int, mode: str = "background", db: AsyncSessi
 
     match = await _get_match_or_404(match_id, db)
     
-    if match.status in ["processing", "completed"]:
+    if match.status in ["processing", "completed"] or match_id in _running_analyses:
         return {"message": "Analyse läuft bereits oder ist abgeschlossen"}
 
     if not match.table_points:
         raise HTTPException(status_code=400, detail="Bitte zuerst die vier Tischecken markieren")
-    
-    match.status = "pending"
-    match.progress = 0
-    match.progress_message = "Analyse wird gestartet"
-    match.error_message = None
-    await db.commit()
-    start_analysis_job(match_id, mode)
+
+    # Reserve before the commit await: a concurrent second request must see
+    # the match as running even while the status is still "pending".
+    _running_analyses.add(match_id)
+    try:
+        match.status = "pending"
+        match.progress = 0
+        match.progress_message = "Analyse wird gestartet"
+        match.error_message = None
+        await db.commit()
+    except Exception:
+        _running_analyses.discard(match_id)
+        raise
+    try:
+        start_analysis_job(match_id, mode)
+    except Exception:
+        _running_analyses.discard(match_id)
+        raise
 
     return {"message": "Analyse gestartet", "match_id": match_id}
 
@@ -545,41 +531,34 @@ async def get_match_rallies(match_id: int, db: AsyncSession = Depends(get_db)):
     }
 
 
-@app.get("/api/matches/{match_id}/status", response_model=ProcessingStatus)
-async def get_processing_status(match_id: int, db: AsyncSession = Depends(get_db)):
-    match = await _get_match_or_404(match_id, db)
-
-    count_result = await db.execute(
-        select(func.count()).select_from(Rally).where(Rally.match_id == match_id)
-    )
-    rallies_count = count_result.scalar_one()
-
-    return {
-        "match_id": match_id,
-        "status": match.status,
-        "progress": match.progress,
-        "progress_message": match.progress_message,
-        "rallies_count": rallies_count
-    }
+def _storage_path(base_dir: str, filename: str) -> str:
+    """Resolve a plain filename inside base_dir, rejecting path traversal."""
+    base = os.path.abspath(base_dir)
+    if not filename or filename in {".", ".."} or os.path.basename(filename) != filename:
+        raise HTTPException(status_code=400, detail="Ungültiger Dateiname")
+    path = os.path.abspath(os.path.join(base, filename))
+    if os.path.commonpath([base, path]) != base:
+        raise HTTPException(status_code=400, detail="Ungültiger Dateiname")
+    return path
 
 
 @app.get("/api/clips/{clip_filename}")
 async def get_clip(clip_filename: str):
-    clip_path = os.path.join(CLIP_STORAGE_PATH, clip_filename)
-    
+    clip_path = _storage_path(CLIP_STORAGE_PATH, clip_filename)
+
     if not os.path.exists(clip_path):
         raise HTTPException(status_code=404, detail="Clip nicht gefunden")
-    
+
     return FileResponse(clip_path, media_type="video/mp4")
 
 
 @app.get("/api/videos/{video_filename}")
 async def get_video(video_filename: str):
-    video_path = os.path.join(VIDEO_STORAGE_PATH, video_filename)
-    
+    video_path = _storage_path(VIDEO_STORAGE_PATH, video_filename)
+
     if not os.path.exists(video_path):
         raise HTTPException(status_code=404, detail="Video nicht gefunden")
-    
+
     return FileResponse(video_path, media_type="video/mp4")
 
 
@@ -665,15 +644,21 @@ async def get_match_video_info(match_id: int, db: AsyncSession = Depends(get_db)
         info = await asyncio.to_thread(labeling.get_video_info, match.file_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Video nicht lesbar: {e}")
+    rotation = info.get("rotation", 0)
+    width, height = info["width"], info["height"]
+    # Frames are served in display orientation; swap the dimensions for
+    # 90/270 videos so the UI container matches the displayed image.
+    if rotation in (90, 270):
+        width, height = height, width
     return {
         "match_id": match_id,
         "duration": info["duration"],
         "fps": info["fps"],
         "frame_count": info["frame_count"],
-        "width": info["width"],
-        "height": info["height"],
+        "width": width,
+        "height": height,
         "codec": info["codec"],
-        "rotation": info.get("rotation", 0),
+        "rotation": rotation,
     }
 
 
@@ -722,6 +707,16 @@ async def create_labeling_dataset(payload: DatasetCreate):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return stats
+
+
+@app.delete("/api/labeling/datasets/{dataset}")
+async def delete_labeling_dataset(dataset: str):
+    """Delete a dataset directory (used to clean up test datasets)."""
+    try:
+        await asyncio.to_thread(labeling.delete_dataset, dataset)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"message": "Datensatz gelöscht"}
 
 
 @app.get("/api/labeling/datasets/{dataset}/annotations")
@@ -853,7 +848,9 @@ async def shutdown_ttlab(db: AsyncSession = Depends(get_db)):
     Analyse-Verarbeiten wuerde sonst Arbeit verlieren. Alles andere speichert
     automatisch (Notizen-Debounce, Labeling-Auto-Save).
     """
-    result = await db.execute(select(Match).where(Match.status == "processing"))
+    result = await db.execute(
+        select(Match).where(or_(Match.status == "processing", Match.id.in_(_running_analyses)))
+    )
     running = result.scalars().all()
     if running:
         names = [m.custom_title or m.original_filename for m in running]

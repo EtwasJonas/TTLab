@@ -73,48 +73,82 @@ DATASET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 FRAME_CACHE_SIZE = 100
 
 
+class _Reader:
+    def __init__(self, cap: cv2.VideoCapture) -> None:
+        self.cap = cap
+        self.lock = threading.Lock()
+        self.closed = False
+
+
 class _VideoReaderCache:
-    """One persistent VideoCapture per video file, guarded by a lock.
+    """A few persistent VideoCaptures, guarded by locks and capped in count.
 
     VideoCapture is NOT thread-safe and opening a capture (especially for
     HEVC) is expensive. The labeling UI navigates frame by frame through
     the same video, so a persistent capture makes seeking much faster.
+    Idle readers beyond max_open are closed (least recently used first) so
+    file handles and decoder memory do not grow with every video visited.
     """
 
-    def __init__(self) -> None:
-        self._readers: Dict[str, Tuple[cv2.VideoCapture, threading.Lock]] = {}
+    def __init__(self, max_open: int = 3) -> None:
+        self._max_open = max_open
+        self._readers: Dict[str, _Reader] = {}
         self._registry_lock = threading.Lock()
 
     def read_frame(self, video_path: str, frame_index: int) -> np.ndarray:
         """Return the full-resolution frame at frame_index (or raise ValueError)."""
-        with self._registry_lock:
-            entry = self._readers.get(video_path)
-            if entry is None:
-                cap = cv2.VideoCapture(video_path)
-                if not cap.isOpened():
-                    raise ValueError(f"Cannot open video: {video_path}")
-                entry = (cap, threading.Lock())
-                self._readers[video_path] = entry
+        while True:
+            with self._registry_lock:
+                entry = self._readers.get(video_path)
+                if entry is None or entry.closed:
+                    cap = cv2.VideoCapture(video_path)
+                    if not cap.isOpened():
+                        raise ValueError(f"Cannot open video: {video_path}")
+                    entry = _Reader(cap)
+                    self._readers[video_path] = entry
+                    self._evict_locked(keep=video_path)
+                else:
+                    # Move to end = most recently used.
+                    self._readers[video_path] = self._readers.pop(video_path)
 
-        cap, lock = entry
-        with lock:
-            # Seeking by frame index is exact, unlike CAP_PROP_POS_MSEC.
-            cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                raise ValueError(f"Cannot read frame {frame_index} from {video_path}")
-            # Rotate to display orientation (phone videos record with a
-            # display-matrix rotation that OpenCV ignores - see
-            # get_display_rotation). Both the downscaled preview AND the
-            # saved full-res training image use this path, so normalized
-            # bbox coordinates always match the stored dataset.
-            return rotate_frame(frame, get_display_rotation(video_path))
+            with entry.lock:
+                if entry.closed:
+                    continue  # evicted before we got its lock - reopen
+                # Seeking by frame index is exact, unlike CAP_PROP_POS_MSEC.
+                entry.cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+                ok, frame = entry.cap.read()
+                if not ok or frame is None:
+                    raise ValueError(f"Cannot read frame {frame_index} from {video_path}")
+                # Rotate to display orientation (phone videos record with a
+                # display-matrix rotation that OpenCV ignores - see
+                # get_display_rotation). Both the downscaled preview AND the
+                # saved full-res training image use this path, so normalized
+                # bbox coordinates always match the stored dataset.
+                return rotate_frame(frame, get_display_rotation(video_path))
+
+    def _evict_locked(self, keep: str) -> None:
+        for path in list(self._readers):
+            if len(self._readers) <= self._max_open:
+                return
+            if path == keep:
+                continue
+            candidate = self._readers[path]
+            if not candidate.lock.acquire(blocking=False):
+                continue  # in use right now, try the next one
+            try:
+                self._readers.pop(path, None)
+                candidate.closed = True
+                candidate.cap.release()
+            finally:
+                candidate.lock.release()
 
     def close_video(self, video_path: str) -> None:
         with self._registry_lock:
             entry = self._readers.pop(video_path, None)
         if entry:
-            entry[0].release()
+            with entry.lock:
+                entry.closed = True
+                entry.cap.release()
 
 
 _readers = _VideoReaderCache()
@@ -126,6 +160,7 @@ _frame_cache_lock = threading.Lock()
 # ffprobe metadata per video (duration/fps do not change between calls).
 _video_info_cache: Dict[str, dict] = {}
 _video_info_lock = threading.Lock()
+VIDEO_INFO_CACHE_SIZE = 64
 
 # Display rotation per video: handled by the shared helpers in
 # video_processor.py (get_display_rotation / rotate_frame) so the labeling
@@ -139,6 +174,7 @@ __all__ = [
     "create_dataset",
     "list_datasets",
     "dataset_stats",
+    "delete_dataset",
     "get_annotations",
     "save_annotation",
     "delete_annotation",
@@ -169,6 +205,8 @@ def get_video_info(video_path: str) -> dict:
 
     with _video_info_lock:
         _video_info_cache[video_path] = info
+        while len(_video_info_cache) > VIDEO_INFO_CACHE_SIZE:
+            del _video_info_cache[next(iter(_video_info_cache))]
     return info
 
 
@@ -270,17 +308,18 @@ def list_datasets() -> List[dict]:
     for name in sorted(os.listdir(DATASETS_PATH)):
         if not os.path.isdir(os.path.join(DATASETS_PATH, name)):
             continue
-        annotations = _read_annotations(name)
-        positives = sum(1 for a in annotations if a["has_ball"])
-        exported = os.path.isfile(os.path.join(dataset_dir(name), "yolo", "data.yaml"))
-        result.append({
-            "name": name,
-            "total_frames": len(annotations),
-            "frames_with_ball": positives,
-            "frames_without_ball": len(annotations) - positives,
-            "exported": exported,
-        })
+        try:
+            result.append(dataset_stats(name))
+        except ValueError:
+            continue  # directory name is not a valid dataset name
     return result
+
+
+def delete_dataset(name: str) -> None:
+    """Delete a dataset directory (validated name, raises ValueError otherwise)."""
+    if not dataset_exists(name):
+        raise ValueError(f"Datensatz '{name}' nicht gefunden")
+    shutil.rmtree(dataset_dir(name))
 
 
 def dataset_stats(name: str) -> dict:
@@ -310,6 +349,42 @@ def get_annotations(name: str) -> List[dict]:
     return annotations
 
 
+def _rebuild_annotations_from_disk(name: str) -> List[dict]:
+    """Reconstruct annotation entries from the raw image/label files."""
+    images_dir = _dataset_images_dir(name)
+    if not os.path.isdir(images_dir):
+        return []
+    entries = []
+    for filename in sorted(os.listdir(images_dir)):
+        match = re.match(r"^m(\d+)_f(\d+)\.jpg$", filename)
+        if not match:
+            continue
+        stem = filename[:-4]
+        bboxes = []
+        label_path = os.path.join(_dataset_labels_dir(name), stem + ".txt")
+        if os.path.isfile(label_path):
+            with open(label_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) != 5:
+                        continue
+                    try:
+                        bboxes.append([float(v) for v in parts[1:]])
+                    except ValueError:
+                        continue
+        entries.append({
+            "match_id": int(match.group(1)),
+            "frame_index": int(match.group(2)),
+            "time_ms": 0.0,
+            "has_ball": bool(bboxes),
+            "bboxes": bboxes,
+            "labeled_at": datetime.fromtimestamp(
+                os.path.getmtime(os.path.join(images_dir, filename))
+            ).isoformat(),
+        })
+    return entries
+
+
 def _read_annotations(name: str) -> List[dict]:
     """Load annotations.json and normalize entries to the current format.
 
@@ -319,7 +394,7 @@ def _read_annotations(name: str) -> List[dict]:
     """
     path = _annotations_path(name)
     if not os.path.isfile(path):
-        return []
+        return _rebuild_annotations_from_disk(name)
     # utf-8-sig tolerates a BOM (e.g. from a hand-edited file edited with
     # Windows tools that write UTF-8 with BOM).
     with open(path, "r", encoding="utf-8-sig") as f:
@@ -327,8 +402,9 @@ def _read_annotations(name: str) -> List[dict]:
             annotations = json.load(f)
         except json.JSONDecodeError:
             # A corrupted file (e.g. crash during write) must not brick the
-            # whole tool - start over with the files still on disk.
-            return []
+            # whole tool - rebuild from the files still on disk instead of
+            # letting the next save overwrite the history with one entry.
+            return _rebuild_annotations_from_disk(name)
 
     for entry in annotations:
         # Migration: single "bbox" (V0.6 Phase 1) -> "bboxes" list
@@ -489,9 +565,15 @@ def export_dataset(name: str, val_ratio: float = 0.2, seed: int = 42) -> dict:
     val_stems = set(stems[:val_count])
 
     yolo_dir = os.path.join(dataset_dir(name), "yolo")
+    # Clear the old export first: a re-export after adding/removing frames
+    # reshuffles the split, and stale copies would put the same frame into
+    # train and val (or keep deleted frames) for training.
     for split in ("train", "val"):
-        os.makedirs(os.path.join(yolo_dir, "images", split), exist_ok=True)
-        os.makedirs(os.path.join(yolo_dir, "labels", split), exist_ok=True)
+        for kind in ("images", "labels"):
+            split_dir = os.path.join(yolo_dir, kind, split)
+            os.makedirs(split_dir, exist_ok=True)
+            for old_file in os.listdir(split_dir):
+                os.remove(os.path.join(split_dir, old_file))
 
     for stem in stems:
         split = "val" if stem in val_stems else "train"

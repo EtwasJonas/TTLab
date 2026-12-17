@@ -107,11 +107,20 @@ class TestReadAnnotations:
         annotations = labeling._read_annotations("ds")
         assert len(annotations) == 1
 
-    def test_corrupted_json_returns_empty(self, datasets_root):
-        _make_dataset("ds", [])
+    def test_corrupted_json_rebuilds_from_raw_files(self, datasets_root):
+        _make_dataset("ds", [
+            {"match_id": 2, "frame_index": 0, "bboxes": [[0.5, 0.5, 0.2, 0.2]]},
+            {"match_id": 2, "frame_index": 1, "bboxes": []},
+        ])
         with open(labeling._annotations_path("ds"), "w", encoding="utf-8") as f:
             f.write("{kein gueltiges json")
-        assert labeling._read_annotations("ds") == []
+        annotations = labeling._read_annotations("ds")
+        assert len(annotations) == 2
+        by_frame = {a["frame_index"]: a for a in annotations}
+        assert by_frame[0]["bboxes"] == [[0.5, 0.5, 0.2, 0.2]]
+        assert by_frame[0]["has_ball"] is True
+        assert by_frame[1]["bboxes"] == []
+        assert by_frame[1]["has_ball"] is False
 
     def test_missing_file_returns_empty(self, datasets_root):
         assert labeling._read_annotations("gibtsnicht") == []
@@ -185,6 +194,94 @@ class TestExportDataset:
         ])
         with pytest.raises(ValueError):
             labeling.export_dataset("ds")
+
+    def test_reexport_clears_stale_split_files(self, datasets_root):
+        annotations = [
+            {"match_id": 2, "frame_index": i, "bboxes": [[0.5, 0.5, 0.1, 0.1]]}
+            for i in range(10)
+        ]
+        _make_dataset("ds", annotations)
+        labeling.export_dataset("ds")
+
+        extra = {"match_id": 2, "frame_index": 10, "bboxes": [[0.5, 0.5, 0.1, 0.1]]}
+        stem = labeling._frame_stem(2, 10)
+        with open(os.path.join(labeling._dataset_images_dir("ds"), stem + ".jpg"), "wb") as f:
+            f.write(b"\xff\xd8fake")
+        with open(os.path.join(labeling._dataset_labels_dir("ds"), stem + ".txt"), "w", encoding="utf-8") as f:
+            f.write("0 0.500000 0.500000 0.100000 0.100000\n")
+        labeling._write_annotations("ds", annotations + [extra])
+        labeling.delete_annotation("ds", 2, 0)
+
+        labeling.export_dataset("ds")
+
+        yolo = os.path.join(labeling.dataset_dir("ds"), "yolo")
+        expected = {f"m2_f{i}" for i in range(1, 11)}
+        for kind, ext in (("images", ".jpg"), ("labels", ".txt")):
+            train = {n[:-len(ext)] for n in os.listdir(os.path.join(yolo, kind, "train"))}
+            val = {n[:-len(ext)] for n in os.listdir(os.path.join(yolo, kind, "val"))}
+            assert train.isdisjoint(val)
+            assert train | val == expected
+
+
+class TestDeleteDataset:
+    def test_delete_dataset_removes_directory(self, datasets_root):
+        _make_dataset("ds", [
+            {"match_id": 2, "frame_index": 0, "bboxes": [[0.5, 0.5, 0.1, 0.1]]},
+        ])
+        labeling.delete_dataset("ds")
+        assert not os.path.exists(labeling.dataset_dir("ds"))
+
+    def test_delete_missing_or_invalid_raises(self, datasets_root):
+        with pytest.raises(ValueError):
+            labeling.delete_dataset("gibtsnicht")
+        with pytest.raises(ValueError):
+            labeling.delete_dataset("../escape")
+
+
+class TestVideoReaderCache:
+    def test_open_readers_capped_and_released(self, monkeypatch):
+        import numpy as np
+
+        class FakeCapture:
+            instances = []
+
+            def __init__(self, path):
+                self.path = path
+                self.released = False
+                FakeCapture.instances.append(self)
+
+            def isOpened(self):
+                return True
+
+            def set(self, prop, value):
+                return True
+
+            def read(self):
+                return True, np.zeros((2, 2, 3), dtype=np.uint8)
+
+            def release(self):
+                self.released = True
+
+        monkeypatch.setattr(labeling.cv2, "VideoCapture", FakeCapture)
+        monkeypatch.setattr(labeling, "get_display_rotation", lambda path: 0)
+        cache = labeling._VideoReaderCache(max_open=2)
+
+        cache.read_frame("v1.mp4", 0)
+        cache.read_frame("v1.mp4", 1)  # reuse, no new capture
+        cache.read_frame("v2.mp4", 0)
+        cache.read_frame("v3.mp4", 0)
+        assert len(FakeCapture.instances) == 3
+        assert len(cache._readers) == 2
+        assert FakeCapture.instances[0].released is True  # v1 was LRU
+
+        cache.read_frame("v2.mp4", 0)  # v2 becomes MRU, v3 is LRU now
+        cache.read_frame("v4.mp4", 0)
+        assert len(cache._readers) == 2
+        assert FakeCapture.instances[2].released is True  # v3
+
+        cache.close_video("v2.mp4")
+        assert "v2.mp4" not in cache._readers
+        assert FakeCapture.instances[1].released is True
 
 
 class TestDatasetStats:

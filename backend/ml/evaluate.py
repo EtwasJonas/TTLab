@@ -79,7 +79,7 @@ def extract_motion_audio_once(detector: RallyDetector, video_path: str, tag: str
     workers = max(1, (os.cpu_count() or 4) - 1)
     t0 = time.time()
     motion, fps = detector.extract_motion_features(video_path, frame_step=1, max_workers=workers)
-    onset, times, _ = detector.extract_audio_features(video_path)
+    onset, times = detector.extract_audio_features(video_path)
     print(f"  [Motion+Audio: {time.time() - t0:.0f}s, {len(motion)} Frames, fps={fps:.2f}]")
     np.save(mfile, motion)
     np.save(mfile + ".fps.npy", np.array([fps]))

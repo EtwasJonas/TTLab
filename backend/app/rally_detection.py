@@ -335,7 +335,7 @@ class RallyDetector:
         motion_scores = [merged[k] for k in sorted(merged.keys())]
         return np.array(motion_scores), fps / max(frame_step, 1)
 
-    def extract_audio_features(self, video_path: str) -> Tuple[np.ndarray, np.ndarray, float]:
+    def extract_audio_features(self, video_path: str) -> Tuple[np.ndarray, np.ndarray]:
         import warnings
         warnings.filterwarnings("ignore", category=FutureWarning)
 
@@ -353,16 +353,10 @@ class RallyDetector:
 
         onset_env = librosa.onset.onset_strength(y=y, sr=sr)
 
-        tempo = 0.0
-        try:
-            tempo, _ = librosa.beat.beat_track(y=y, sr=sr)
-        except Exception:
-            pass
-
         hop_length = 512
         times = librosa.frames_to_time(np.arange(len(onset_env)), sr=sr, hop_length=hop_length)
 
-        return onset_env, times, float(tempo) if isinstance(tempo, np.ndarray) else tempo
+        return onset_env, times
 
     def detect_rallies(
         self,
@@ -419,7 +413,7 @@ class RallyDetector:
                 if not audio_fut.done() and progress_callback:
                     progress_callback(45, "Audio wird analysiert...")
                 try:
-                    (onset_env, audio_times, tempo), audio_duration = audio_fut.result()
+                    (onset_env, audio_times), audio_duration = audio_fut.result()
                     if progress_callback:
                         progress_callback(48, "Audio analysiert")
                     print(f"Audio-Phase: {audio_duration:.1f}s (parallel zur Bildanalyse)")
