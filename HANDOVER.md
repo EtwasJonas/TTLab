@@ -221,8 +221,14 @@ The measurement harness pins legacy flags for baseline/snapped/trimmed and appen
   clip when `clip_start`/`clip_end` differ from the current bounds, writing atomically via ffmpeg;
   exports ensure all selected clips are current before concatenating. The old `/api/clips/{file}`
   route remains for compatibility.
+- **Review-fix hardening (17.12.2026).** Ground-truth evaluation reads
+  `COALESCE(core_start, start_time)` / `COALESCE(core_end, end_time)`, so padding offsets do not shift
+  GT windows. Lazy clip regeneration locks per file, refreshes the rally and re-checks currency inside
+  the lock. Global settings are rolled back (DB and file) if saving bounds fails. Exports regenerate
+  stale clips in parallel (up to 4 workers). Clip bounds are rounded then clamped to video duration.
+  `boundary_snap` is documented as a measurement-harness-only legacy option.
 - **Normal-mode UI only.** Completed match view has a global padding panel and per-rally override
-  fields with reset-to-global; the Review page and its endpoints are untouched. 122 backend tests
+  fields with reset-to-global; the Review page and its endpoints are untouched. 124 backend tests
   green; frontend typecheck/build green.
 
 ### Highlight rules
@@ -250,7 +256,7 @@ defaults: `head_strip=True`, `boundary_snap=False` (opt-in), `side_trim=False` (
 `one_side_timeout=1.5`, `handling_tail=True` (no duration cap); all are plain attributes
 (no env vars) and the measurement harness flips them for A/B. The snap mask always includes ≥ 1.0
 table-heights of airspace regardless of `TTLAB_PLAY_ZONE` (boundary anchor must follow the ball in
-flight). Core boundaries + global/per-rally padding offsets are documented above; 122 backend
+flight). Core boundaries + global/per-rally padding offsets are documented above; 124 backend
 tests green.
 
 **Boundary review page (15.12.2026, branch `rally-boundaries`):** `/review` (nav "Review") lists

@@ -114,9 +114,9 @@ class RallyDetector:
         # HEAD of the group. Both filters can be switched off for A/B
         # measurement (boundary_measurement.py).
         self.head_strip = True
-        # Off by default: the outward snap also extends clips into
-        # post-rally ball handling (and can undo the head-strip). Kept as
-        # an opt-in A/B switch for the measurement harness.
+        # Measurement-harness-only legacy experiment: normal-mode clip
+        # bounds come from core_start/core_end and padding offsets, so
+        # this does not affect normal-mode output.
         self.boundary_snap = False
         # A real rally alternates table sides; when the ball stays on one
         # side longer than this, it is post-rally handling (pick up and

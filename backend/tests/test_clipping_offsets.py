@@ -41,6 +41,7 @@ class _FakeDb:
         self.results = list(results)
         self.commit = AsyncMock()
         self.refresh = AsyncMock()
+        self.rollback = AsyncMock()
 
     async def execute(self, _query):
         return self.results.pop(0)
@@ -74,6 +75,10 @@ def test_compute_clip_bounds_and_resolve_offsets():
     assert clip_settings.compute_clip_bounds(0.5, 3.0, 0.8, 0.5) == (0.0, 3.5, 3.5)
     assert clip_settings.compute_clip_bounds(10.0, 59.8, 0.8, 0.5, video_duration=60.0) == (9.2, 60.0, 50.8)
     assert clip_settings.compute_clip_bounds(10.0, 10.02, 1.0, 0.0) == (9.0, 10.02, 1.02)
+
+    edge = clip_settings.compute_clip_bounds(10.0, 59.5, 0.8, 0.6, video_duration=60.006)
+    assert edge == (9.2, 60.0, 50.8)
+    assert edge[1] <= 60.006
 
     settings = {"start_offset": 0.8, "end_offset": 0.3}
     assert clip_settings.resolve_offsets(None, None, settings) == (0.8, 0.3)
@@ -218,6 +223,38 @@ def test_clip_current_and_ensure_regenerates(monkeypatch, tmp_path):
     assert exc.value.status_code == 404
 
 
+def test_ensure_rechecks_after_lock_refresh(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "CLIP_STORAGE_PATH", str(tmp_path))
+    clip_file = tmp_path / "match_1_rally_001.mp4"
+    clip_file.write_bytes(b"clip")
+    video_file = tmp_path / "source.mp4"
+    video_file.write_bytes(b"video")
+    rally = SimpleNamespace(
+        id=1, clip_filename=clip_file.name, clip_path=str(clip_file),
+        start_time=1.0, end_time=3.0, clip_start=0.5, clip_end=0.5,
+    )
+    match = SimpleNamespace(file_path=str(video_file))
+    db = _FakeDb([])
+
+    async def refresh(target):
+        target.clip_start = target.start_time
+        target.clip_end = target.end_time
+
+    db.refresh = AsyncMock(side_effect=refresh)
+
+    class FailProcessor:
+        def __init__(self, storage_path):
+            self.storage_path = storage_path
+
+        def extract_rally_clip_atomic(self, *args, **kwargs):
+            raise AssertionError("clip should not be re-extracted")
+
+    monkeypatch.setattr(main, "VideoProcessor", FailProcessor)
+    path = asyncio.run(main._ensure_rally_clip_current(rally, match, db))
+    assert path == str(clip_file)
+    assert db.commit.await_count == 0
+
+
 def test_update_rally_offsets_override_and_clear(monkeypatch, tmp_path):
     _patch_settings_path(monkeypatch, tmp_path)
     rally = SimpleNamespace(
@@ -273,3 +310,21 @@ def test_update_clip_settings_recomputes_all_rallies(monkeypatch, tmp_path):
     assert (rally_global.start_time, rally_global.end_time, rally_global.duration) == (9.0, 15.4, 6.4)
     assert (rally_override.start_time, rally_override.end_time, rally_override.duration) == (8.0, 15.5, 7.5)
     assert db.commit.await_count == 1
+
+
+def test_update_clip_settings_restores_previous_on_commit_failure(monkeypatch, tmp_path):
+    path = _patch_settings_path(monkeypatch, tmp_path)
+    clip_settings.save_settings(1.25, 0.56)
+    rally = SimpleNamespace(
+        match_id=1, start_time=9.2, end_time=15.3, duration=6.1,
+        core_start=10.0, core_end=15.0, start_offset=None, end_offset=None,
+    )
+    db = _FakeDb([_FakeResult(rows=[(1, 100.0)]), _FakeResult(rows=[rally])])
+    db.commit = AsyncMock(side_effect=RuntimeError("boom"))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(main.update_clip_settings(ClipSettingsUpdate(start_offset=0.5, end_offset=0.2), db))
+    assert exc.value.status_code == 500
+    assert "Einstellungen konnten nicht gespeichert werden" in exc.value.detail
+    assert clip_settings.load_settings() == {"start_offset": 1.25, "end_offset": 0.56}
+    assert path.exists()
+    assert db.rollback.await_count == 1

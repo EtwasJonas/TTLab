@@ -82,8 +82,11 @@ def compute_clip_bounds(
 ):
     start = max(0.0, float(core_start) - float(start_offset))
     end = float(core_end) + float(end_offset)
-    if video_duration is not None and video_duration > 0:
-        end = min(end, float(video_duration))
+    limit = None
+    if video_duration is not None and math.isfinite(float(video_duration)) and float(video_duration) > 0:
+        limit = math.floor(float(video_duration) * 100 + 1e-9) / 100
+        start = min(start, limit)
+        end = min(end, limit)
     if end < start:
         end = start
     start = round(start, 2)

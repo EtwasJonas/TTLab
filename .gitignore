@@ -24,6 +24,7 @@ data/db/
 data/datasets/
 data/models/
 data/boundary_review/
+data/settings.json
 *.db
 
 # ML-Training (V0.6): Trainings-Läufe und Umgebung auf dem Trainings-PC

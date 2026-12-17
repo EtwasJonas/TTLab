@@ -40,13 +40,18 @@ OVERLAP_RATIO = 0.2
 
 
 def load_match(match_id: int):
-    """Video path (display-oriented absolute), table points and ground truth."""
+    """Video path (display-oriented absolute), table points and ground truth.
+
+    Ground-truth windows use core_start/core_end so clip padding offsets do not
+    shift the evaluation target.
+    """
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     row = con.execute(
         "SELECT file_path, table_points FROM matches WHERE id=?", (match_id,)
     ).fetchone()
     rows = con.execute(
-        "SELECT start_time, end_time, validation_status, impact_count "
+        "SELECT COALESCE(core_start, start_time), COALESCE(core_end, end_time), "
+        "validation_status, impact_count "
         "FROM rallies WHERE match_id=? ORDER BY start_time",
         (match_id,),
     ).fetchall()
