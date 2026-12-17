@@ -17,6 +17,7 @@ export default function Home() {
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   const [isPlayingClip, setIsPlayingClip] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState("all");
+  const [analysisRequestedId, setAnalysisRequestedId] = useState<number | null>(null);
   const completedMatches = matches.filter((match) => match.status === "completed").length;
   const processingMatches = matches.filter((match) => match.status === "processing").length;
   const visibleMatches = matches.filter((match) => {
@@ -63,6 +64,7 @@ export default function Home() {
     try {
       const response = await fetch(apiUrl(`/api/matches/${matchId}/analyze?mode=${mode}`), { method: "POST" });
       if (response.ok) {
+        setAnalysisRequestedId(matchId);
         setTimeout(() => fetchMatchDetails(matchId), 1000);
       }
     } catch (error) {
@@ -100,7 +102,11 @@ export default function Home() {
 
   // Re-create the polling interval only when the relevant match state changes,
   // not on every poll response (selectedMatch is a new object each time).
-  const pollingMatchId = selectedMatch?.status === "processing" && !isPlayingClip ? selectedMatch.id : null;
+  const pollingMatchId = selectedMatch && !isPlayingClip &&
+    (selectedMatch.status === "processing" ||
+      (selectedMatch.status === "pending" && selectedMatch.id === analysisRequestedId))
+    ? selectedMatch.id
+    : null;
   useEffect(() => {
     if (pollingMatchId === null) return;
     const refreshInterval = setInterval(() => {
@@ -150,7 +156,7 @@ export default function Home() {
           }}
           className="text-blue-400 hover:text-blue-300"
         >
-          ← {t(language, 'common.back')}
+          {t(language, 'common.back')}
         </button>
       )}
 

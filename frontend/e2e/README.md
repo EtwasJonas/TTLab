@@ -38,11 +38,9 @@ mit Exit-Code 1, wenn eine Suite fehlschlägt.
 ## Wichtig
 
 - Die Tests legen **eigene Datensätze** an (`uitest_*`, `jumptest_*`, `scrolltest_*`,
-  `rapidtest_*`, `lastlab_*` Präfixe) und räumen Annotationen teilweise selbst auf.
-  Der Produktiv-Datensatz **`v1-ml-training` wird nie angefasst** – Tests geben ihn
-  nie als Namen ein.
-- Angelegte Test-Datensätze bleiben nach dem Lauf in der DB zurück und können im
-  Labeling-UI beliebig gelöscht werden.
+  `rapidtest_*`, `lastlab_*` Präfixe) und löschen sie im `finally`-Block über
+  `DELETE /api/labeling/datasets/<name>` wieder. Der Produktiv-Datensatz
+  **`v1-ml-training` wird nie angefasst** – Tests geben ihn nie als Namen ein.
 - Die Tests klicken primär auf `data-testid`-Anker (`draw-overlay`, `ball-box`)
   bzw. sichtbare Button-Texte (DE-UI). Bei Textänderungen an Buttons müssen die
   Suiten entsprechend angepasst werden.

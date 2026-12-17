@@ -91,6 +91,10 @@ export default function FrameLabeler({
   const overlayRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const autoSaveTimer = useRef<number | null>(null);
+  const autoSavePayload = useRef<{ frameIndex: number; boxes: NormalizedBox[] } | null>(null);
+  const saveAnnotationRef = useRef<
+    ((boxes: NormalizedBox[], atFrame?: number, advance?: boolean) => Promise<void>) | null
+  >(null);
   // Failed load attempts for the CURRENT frame url (reset on every frame
   // change and on success). Used to retry canceled loads a couple of times
   // before showing a real error message.
@@ -156,13 +160,19 @@ export default function FrameLabeler({
       window.clearTimeout(autoSaveTimer.current);
       autoSaveTimer.current = null;
     }
+    autoSavePayload.current = null;
     setAutoSavePending(false);
   }, []);
 
   // When the frame changes, show the existing annotation (if any) and
-  // reset the drawing state. A pending auto-save is obsolete on a new frame.
+  // reset the drawing state. A pending auto-save belongs to the frame we
+  // are leaving and is saved for that frame, not dropped.
   useEffect(() => {
+    const pending = autoSavePayload.current;
     clearAutoSaveTimer();
+    if (pending) {
+      void saveAnnotationRef.current?.(pending.boxes, pending.frameIndex, false);
+    }
     setBoxes(currentAnnotation?.bboxes ? currentAnnotation.bboxes.map(yoloToBox) : []);
     setDrag(null);
   }, [frameIndex, currentAnnotation, clearAutoSaveTimer]);
@@ -172,6 +182,7 @@ export default function FrameLabeler({
   useLayoutEffect(() => {
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
+      setError(null);
       setLoadedFrame(frameIndex);
     }
   }, [frameIndex, frameUrl]);
@@ -206,8 +217,12 @@ export default function FrameLabeler({
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [frameUrl]);
 
-  // Never fire a delayed save after unmounting.
-  useEffect(() => clearAutoSaveTimer, [clearAutoSaveTimer]);
+  // Flush a pending auto-save on unmount instead of losing the drawn box.
+  useEffect(() => () => {
+    const pending = autoSavePayload.current;
+    clearAutoSaveTimer();
+    if (pending) void saveAnnotationRef.current?.(pending.boxes, pending.frameIndex, false);
+  }, [clearAutoSaveTimer]);
 
   const goToFrame = useCallback(
     (index: number) => {
@@ -223,7 +238,7 @@ export default function FrameLabeler({
   );
 
   const saveAnnotation = useCallback(
-    async (boxesToSave: NormalizedBox[]) => {
+    async (boxesToSave: NormalizedBox[], atFrame: number = frameIndex, advance: boolean = true) => {
       if (saving || !videoInfo) return;
       setSaving(true);
       setError(null);
@@ -235,7 +250,7 @@ export default function FrameLabeler({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               match_id: match.id,
-              frame_index: frameIndex,
+              frame_index: atFrame,
               bboxes: boxesToSave.map(boxToYolo),
             }),
           }
@@ -248,7 +263,7 @@ export default function FrameLabeler({
         onAnnotationSaved(stats);
         setSavedFlash(true);
         window.setTimeout(() => setSavedFlash(false), 600);
-        goToFrame(frameIndex + 1);
+        if (advance) goToFrame(atFrame + 1);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Speichern fehlgeschlagen");
       } finally {
@@ -257,6 +272,7 @@ export default function FrameLabeler({
     },
     [dataset, frameIndex, goToFrame, match.id, onAnnotationSaved, saving, videoInfo]
   );
+  saveAnnotationRef.current = saveAnnotation;
 
   const deleteCurrentAnnotation = useCallback(async () => {
     if (!currentAnnotation || saving) return;
@@ -323,8 +339,10 @@ export default function FrameLabeler({
     setBoxes(nextBoxes);
     if (autoSave) {
       setAutoSavePending(true);
+      autoSavePayload.current = { frameIndex, boxes: nextBoxes };
       autoSaveTimer.current = window.setTimeout(() => {
         autoSaveTimer.current = null;
+        autoSavePayload.current = null;
         setAutoSavePending(false);
         void saveAnnotation(nextBoxes);
       }, AUTO_SAVE_DELAY_MS);
@@ -386,7 +404,7 @@ export default function FrameLabeler({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <button onClick={onBack} className="text-blue-400 hover:text-blue-300">
-            ← {t(language, "common.back")}
+            {t(language, "common.back")}
           </button>
           <h2 className="mt-1 text-lg font-semibold">
             {t(language, "labeling.title")} – {match.custom_title || match.original_filename}
@@ -441,6 +459,7 @@ export default function FrameLabeler({
           draggable={false}
           onLoad={() => {
             loadAttempts.current = 0;
+            setError(null);
             setLoadedFrame(frameIndex);
           }}
           onError={() => {

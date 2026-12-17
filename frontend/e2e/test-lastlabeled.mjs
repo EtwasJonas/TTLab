@@ -3,7 +3,6 @@ import { setTimeout as sleep } from "timers/promises";
 
 const EDGE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 const dataset = `lastlab_${Date.now()}`;
-let matchId = null;
 
 const browser = await puppeteer.launch({
   executablePath: EDGE, headless: "new", args: ["--no-sandbox"],
@@ -27,10 +26,8 @@ try {
   );
   await page.evaluate(() => {
     const cards = [...document.querySelectorAll("button")].filter((b) => b.innerText.match(/#(\d+)/));
-    window.__e2eMatchId = Number(cards[0].innerText.match(/#(\d+)/)[1]);
     cards[0].click();
   });
-  matchId = await page.evaluate(() => window.__e2eMatchId);
   await page.waitForSelector('[data-testid="draw-overlay"]', { timeout: 15000 });
   await page.waitForFunction(() => {
     const img = document.querySelector('img[alt^="Frame"]');
@@ -83,9 +80,9 @@ try {
   step("Test abgebrochen", false, e.message);
 } finally {
   await browser.close();
-  // Aufraeumen: Annotation + Datensatz loeschen (Frame 0 des geklickten Matches)
+  // Aufraeumen: Test-Datensatz loeschen
   try {
-    await fetch(`http://127.0.0.1:8000/api/labeling/datasets/${dataset}/annotations/${matchId}/0`, { method: "DELETE" });
+    await fetch(`http://127.0.0.1:8000/api/labeling/datasets/${dataset}`, { method: "DELETE" });
   } catch {}
 }
 

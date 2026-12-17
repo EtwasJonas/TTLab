@@ -191,7 +191,7 @@ export default function LabelingPage() {
             onClick={() => setSelectedDataset(null)}
             className="text-blue-400 hover:text-blue-300"
           >
-            ← {t(language, "common.back")}
+            {t(language, "common.back")}
           </button>
 
           {/* Dataset overview */}

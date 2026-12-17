@@ -133,14 +133,29 @@ try {
     () => document.querySelectorAll('[data-testid="ball-box"]').length
   );
   step("Zurück auf Frame 1: Box + gelabelt-Status", boxesBack === 1, badge);
+
+  // --- 11. Quick frame switch while auto-save is pending: box must still save ---
+  await page.keyboard.press("ArrowRight");
+  await sleep(300);
+  const overlay2 = await page.$('[data-testid="draw-overlay"]');
+  const box2 = await overlay2.boundingBox();
+  await page.mouse.move(box2.x + box2.width * 0.3, box2.y + box2.height * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(box2.x + box2.width * 0.4, box2.y + box2.height * 0.4);
+  await page.mouse.up();
+  await page.keyboard.press("ArrowLeft"); // within the 900ms auto-save delay
+  await sleep(800);
+  const annotationsAfterFlush = await (await fetch(`${API}/api/labeling/datasets/${dataset}/annotations`)).json();
+  const frame1 = annotationsAfterFlush.find((a) => a.frame_index === 1);
+  step("Auto-Save nach schnellem Framewechsel nachgeholt", !!frame1 && frame1.bboxes.length === 1, JSON.stringify(annotationsAfterFlush));
 } catch (e) {
   step("Test abgebrochen", false, e.message);
 } finally {
   console.log("\nBrowser-Konsole (Fehler):");
   console.log(consoleErrors.length ? consoleErrors.join("\n") : "(keine)");
-  // Cleanup test annotation (frame 0 of the clicked match)
+  // Cleanup test dataset (removes annotation + raw files)
   try {
-    await fetch(`${API}/api/labeling/datasets/${dataset}/annotations/${clicked}/0`, { method: "DELETE" }).catch(() => {});
+    await fetch(`${API}/api/labeling/datasets/${dataset}`, { method: "DELETE" }).catch(() => {});
   } catch {}
   await browser.close();
 }

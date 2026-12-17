@@ -178,6 +178,14 @@ the rules without re-analysis.
   match actually clicked), fresh checkouts create `data/db/` automatically (`database.py`),
   schemas cleaned (`MatchCreate`/`RallyCreate` removed, `clip_path` no longer exposed).
   Backend: 70 tests green; e2e: 6/6 suites green.
+- **Audit 17.12.2026** (branch `project-checkup`): duplicate-analysis guard via
+  `_running_analyses` (+ shutdown 409 covers queued jobs), auto-save flush on fast frame
+  switch/unmount, re-export clears stale train/val files, path traversal rejected on
+  clip/video endpoints, display-rotated video-info dimensions (90°/270°), notes debounce
+  flush, dead API endpoints removed, beat tracking removed, labeling dataset DELETE
+  endpoint (e2e cleans up its datasets), corrupt `annotations.json` rebuilt from raw files,
+  reader/info caches capped, optimistic rally edits check HTTP errors, pending polling
+  after analysis start. Backend tests expanded (`test_main_helpers.py`, `test_labeling.py`).
 
 ---
 
@@ -288,16 +296,15 @@ Base URL `http://localhost:8000`; IDs are **integers**; match status: `pending` 
 | Method + Path | Purpose |
 |---|---|
 | `POST /api/upload` | Upload video (streaming), create match |
-| `GET /api/matches` (`result`, `limit`, `offset`) · `GET/PATCH/DELETE /api/matches/{id}` | Match CRUD, metadata |
+| `GET /api/matches` · `GET/PATCH/DELETE /api/matches/{id}` | Match CRUD, metadata |
 | `POST /api/matches/{id}/analyze?mode=performance\|background` | Start analysis (default `background`: frame_step 2, 960 px; `performance`: full res, bit-identical quality) |
 | `POST /api/matches/{id}/reevaluate-highlights` | Re-apply highlight rules |
-| `GET /api/matches/{id}/rallies` · `GET /api/matches/{id}/status` | Rallies, processing status/progress |
+| `GET /api/matches/{id}/rallies` | Rallies |
 | `PATCH /api/rallies/{id}` | Validation status, notes, manual highlight |
 | `GET /api/matches/{id}/export-highlights-video\|export-all-rallies-video?fast=` | Concat export (fast = stream copy) |
-| `GET /api/matches/{id}/download-all-rallies\|download-highlights` | ZIP downloads |
 | `GET /api/clips/{file}` · `GET /api/videos/{file}` | Range-capable streaming |
 | `GET /api/matches/{id}/video-info` · `GET /api/matches/{id}/frame?frame=N` | Labeling: video metadata, JPEG frame (server-side, HEVC-capable) |
-| `GET/POST /api/labeling/datasets` · `.../annotations` · `.../export` · `.../download` | Labeling datasets, annotations, YOLO export + ZIP |
+| `GET/POST /api/labeling/datasets` · `DELETE /api/labeling/datasets/{name}` · `.../annotations` · `.../export` · `.../download` | Labeling datasets, annotations, YOLO export + ZIP |
 | `POST /api/shutdown` | Stop TTLab (409 while an analysis runs) |
 | `GET /api/health` | Health + model/python diagnostics |
 

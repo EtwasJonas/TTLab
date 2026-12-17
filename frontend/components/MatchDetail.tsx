@@ -1,10 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "../lib/LanguageContext";
 import { t } from "../lib/translations";
 import { API_BASE } from "../lib/api";
 import type { Match, Rally, AnalysisMode } from "../lib/types";
+
+function saveRallyNotes(rallyId: number, notes: string) {
+  fetch(`${API_BASE}/api/rallies/${rallyId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ notes }),
+  }).catch((error) => console.error("Failed to save notes:", error));
+}
+
+async function patchRally(rallyId: number, payload: Record<string, unknown>) {
+  const response = await fetch(`${API_BASE}/api/rallies/${rallyId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+}
 
 interface MatchDetailProps {
   match: Match;
@@ -83,7 +100,7 @@ function TableSetup({ match, onRefresh }: { match: Match; onRefresh: () => void 
         >
           <video
             ref={videoRef}
-            src={`${API_BASE}/api/videos/${match.filename}`}
+            src={`${API_BASE}/api/videos/${encodeURIComponent(match.filename)}`}
             className="h-full w-full object-contain"
             preload="metadata"
             onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
@@ -368,6 +385,7 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
   };
 
   const updateRallyStatus = async (rallyId: number, newStatus: Rally["validation_status"]) => {
+    const previousStatus = localRallies.find(r => r.id === rallyId)?.validation_status;
     setLocalRallies(prev => prev.map(r => 
       r.id === rallyId ? { ...r, validation_status: newStatus } : r
     ));
@@ -377,24 +395,21 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
     }
     
     try {
-      await fetch(`${API_BASE}/api/rallies/${rallyId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ validation_status: newStatus }),
-      });
+      await patchRally(rallyId, { validation_status: newStatus });
     } catch (error) {
       console.error("Failed to save status:", error);
-      const revertedStatus = newStatus === "rejected" ? "accepted" : "rejected";
+      if (previousStatus === undefined) return;
       setLocalRallies(prev => prev.map(r => 
-        r.id === rallyId ? { ...r, validation_status: revertedStatus } : r
+        r.id === rallyId ? { ...r, validation_status: previousStatus } : r
       ));
       if (currentRally?.id === rallyId) {
-        setCurrentRally(prev => prev ? { ...prev, validation_status: revertedStatus } : null);
+        setCurrentRally(prev => prev ? { ...prev, validation_status: previousStatus } : null);
       }
     }
   };
 
   const toggleHighlight = async (rallyId: number, current: boolean) => {
+    const previous = localRallies.find(r => r.id === rallyId);
     const newHighlightState = !current;
     
     setLocalRallies(prev => prev.map(r => 
@@ -406,44 +421,55 @@ export default function MatchDetail({ match, rallies, onRefresh, onStartAnalysis
     }
     
     try {
-      await fetch(`${API_BASE}/api/rallies/${rallyId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_marked_highlight: newHighlightState }),
-      });
+      await patchRally(rallyId, { user_marked_highlight: newHighlightState });
     } catch (error) {
       console.error("Failed to save highlight:", error);
+      if (!previous) return;
       setLocalRallies(prev => prev.map(r => 
-        r.id === rallyId ? { ...r, user_marked_highlight: current, is_highlight: current } : r
+        r.id === rallyId ? { ...r, user_marked_highlight: previous.user_marked_highlight, is_highlight: previous.is_highlight } : r
       ));
+      if (currentRally?.id === rallyId) {
+        setCurrentRally(prev => prev ? { ...prev, user_marked_highlight: previous.user_marked_highlight, is_highlight: previous.is_highlight } : null);
+      }
     }
   };
 
   const notesSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingNotesRef = useRef<{ rallyId: number; notes: string } | null>(null);
+
+  const flushPendingNotes = useCallback(() => {
+    if (notesSaveTimerRef.current) {
+      clearTimeout(notesSaveTimerRef.current);
+      notesSaveTimerRef.current = null;
+    }
+    const pending = pendingNotesRef.current;
+    pendingNotesRef.current = null;
+    if (pending) saveRallyNotes(pending.rallyId, pending.notes);
+  }, []);
 
   const updateRallyNotes = (rallyId: number, newNotes: string) => {
     setLocalRallies(prev => prev.map(r => 
       r.id === rallyId ? { ...r, notes: newNotes } : r
     ));
-    
-    // Debounce the PATCH request so typing doesn't fire one request per keystroke
-    if (notesSaveTimerRef.current) {
+    // Flush a pending save of another rally before starting this one so
+    // switching rallies quickly never drops typed notes. Same rally keeps
+    // debouncing (no per-keystroke request).
+    if (pendingNotesRef.current && pendingNotesRef.current.rallyId !== rallyId) {
+      flushPendingNotes();
+    } else if (notesSaveTimerRef.current) {
       clearTimeout(notesSaveTimerRef.current);
+      notesSaveTimerRef.current = null;
     }
+    pendingNotesRef.current = { rallyId, notes: newNotes };
+    // Debounce the PATCH request so typing doesn't fire one request per keystroke
     notesSaveTimerRef.current = setTimeout(() => {
-      fetch(`${API_BASE}/api/rallies/${rallyId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: newNotes }),
-      }).catch((error) => console.error("Failed to save notes:", error));
+      notesSaveTimerRef.current = null;
+      pendingNotesRef.current = null;
+      saveRallyNotes(rallyId, newNotes);
     }, 600);
   };
 
-  useEffect(() => {
-    return () => {
-      if (notesSaveTimerRef.current) clearTimeout(notesSaveTimerRef.current);
-    };
-  }, []);
+  useEffect(() => flushPendingNotes, [flushPendingNotes]);
 
   const downloadExport = async (exportPath: string, filename: string) => {
     try {

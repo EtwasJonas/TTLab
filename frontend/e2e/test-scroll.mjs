@@ -73,5 +73,8 @@ try {
   step("Test abgebrochen", false, e.message);
 } finally {
   await browser.close();
+  try {
+    await fetch(`http://127.0.0.1:8000/api/labeling/datasets/${dataset}`, { method: "DELETE" });
+  } catch {}
 }
 process.exitCode = stepFails ? 1 : 0;

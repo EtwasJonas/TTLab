@@ -24,8 +24,9 @@
 - Python venv was moved: use pip ONLY as `python -m pip`
   (`backend\venv\Scripts\pip.exe` points to a dead old path).
 - Tests: `cd backend && python -m pytest tests -q` (unit) and
-  `cd frontend && npm run e2e` (needs running servers + Edge; cleans up its own
-  `*test_*` datasets, NEVER touch `v1-ml-training`).
+  `cd frontend && npm run e2e` (needs running servers + Edge; deletes its own
+  test datasets via `DELETE /api/labeling/datasets/<name>`, NEVER touch
+  `v1-ml-training`).
 - Before changing the rally-detection pipeline: follow the bit-identity workflow
   in `backend/tests/phase2_verification/README.md`.
 - Mask semantics DECIDED (27.09.2026, ML realtest 04.10.2026):
