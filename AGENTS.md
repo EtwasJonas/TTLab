@@ -14,6 +14,21 @@
   commit nothing unknown or secret, keep build artifacts out.
 - Never `--force` push, never bypass hooks.
 
+## Review after major changes
+
+- After every major feature or change (new pipeline step, API endpoint/surface,
+  data format/export, labeling workflow, ML integration, dependency or infra
+  change), review the work before calling it done:
+  - Use the `ponytail-review` skill on the change, or `ponytail-audit` when the
+    change touches broad or existing code (like the 17.12.2026 audit).
+  - Fix must-fix findings (bugs, security, data loss, breakage at expected
+    load), add one small test for new risky logic, and re-run the relevant
+    checks (backend pytest, frontend tsc/build, e2e when UI flows changed).
+  - Small changes (wording, one-line UI tweaks, config minutiae) do not need a
+    separate review.
+- Record findings that stay open in `HANDOVER.md` (known issues / technical
+  debt) instead of leaving them only in the chat.
+
 ## Project core facts
 
 - Local table-tennis video analysis: FastAPI backend (:8000) + Next.js frontend
