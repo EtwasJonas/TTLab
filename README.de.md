@@ -121,6 +121,16 @@ Oben rechts zwischen Deutsch und Englisch wechseln.
 
 ---
 
+## ML-Modell
+
+TTLab 0.6 bringt einen vortrainierten YOLOv8n-Ball-Detektor mit (`ball_yolov8n.onnx`, mAP50 ≈ 0,80, trainiert auf 618 gelabelten Frames). Das Modell wird automatisch verwendet, sobald es vorhanden ist; andernfalls greift der heuristische Detektor als Fallback — eine Analyse bricht nie wegen eines fehlenden oder defekten Modells ab. Der aktive Modus ist unter `/api/health` abrufbar.
+
+Zur Nutzung auf einem anderen Rechner (z. B. macOS): `ball_yolov8n.onnx` von der [Releases](https://github.com/EtwasJonas/TTLab/releases)-Seite herunterladen und nach `data/models/` legen. Das Backend verwendet ONNX Runtime (nur CPU, kein PyTorch nötig) — damit läuft es auf Apple Silicon und Windows gleichermaßen. Mit `TTLAB_BALL_DETECTION=heuristic|ml|auto` lässt sich die Auswahl überschreiben.
+
+> ⚠️ Das Modell verbessert die Rally-**Validierung** (weist falsche „Rallys“ durch Ballaufnehmen/-handling zurück). Die Rally-**Grenzen** entstehen durch die Fenster-Logik (Puffer um die Trefferzeiten, Bounce-Schwanz-Entfernung, maximale Dauer) und werden getrennt kalibriert.
+
+---
+
 ## Roadmap
 
 | Version | Status | Features |
