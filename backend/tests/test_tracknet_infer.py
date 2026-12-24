@@ -97,6 +97,42 @@ def test_track_ball_grid_alignment(tmp_path, stubbed_session):
     assert abs(float(x[0, 2].mean()) - 10 / 255.0) < 0.03  # B
 
 
+def test_dataset_applies_display_rotation(tmp_path, monkeypatch):
+    import json
+
+    import torch
+
+    from app import video_processor
+    from ml.tracknet import dataset as ds_module
+
+    path = str(tmp_path / "clip.avi")
+    writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), 25, (64, 48))
+    frame = np.zeros((48, 64, 3), dtype=np.uint8)
+    frame[:, :32] = 255  # bright left half -> after 180 deg the right half is bright
+    for _ in range(30):
+        writer.write(frame)
+    writer.release()
+
+    ann = [{"match_id": 99, "frame_index": 10, "time_ms": 400.0, "has_ball": True,
+            "bboxes": [[0.25, 0.5, 0.05, 0.05]]}]
+    ann_path = tmp_path / "annotations.json"
+    ann_path.write_text(json.dumps(ann), encoding="utf-8")
+    monkeypatch.setattr(ds_module, "match_video_paths", lambda: {99: path})
+    monkeypatch.setattr(video_processor, "get_display_rotation", lambda _p: 180)
+
+    ds = ds_module.TrackNetDataset(annotations_path=str(ann_path), match_ids=[99])
+    x, target = ds[0]
+    assert x.shape == (9, HEIGHT, WIDTH) and target.shape == (1, HEIGHT, WIDTH)
+    assert isinstance(x, torch.Tensor)
+    # 180 deg display rotation: the bright left half ends up on the right
+    left, right = float(x[0, :, :WIDTH // 2].mean()), float(x[0, :, WIDTH // 2 :].mean())
+    assert right > left
+    # bbox is in display coordinates (unflipped): cx = 0.25
+    _, idx = target[0].view(-1).max(0)
+    col = int(idx) % WIDTH
+    assert abs(col - int(0.25 * WIDTH)) <= 2
+
+
 def test_track_ball_window_offset(tmp_path, stubbed_session):
     path = str(tmp_path / "clip.avi")
     _write_video(path, frames=150, fps=30.0)  # 5 s

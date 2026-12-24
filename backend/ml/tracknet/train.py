@@ -58,6 +58,19 @@ def evaluate(model, loader, device) -> dict:
             "recall": round(recall, 3), "f1": round(f1, 3)}
 
 
+def evaluate_loss(model, loader, device) -> float:
+    from ml.tracknet.model import weighted_bce
+
+    model.eval()
+    total, n = 0.0, 0
+    with torch.no_grad():
+        for x, target in loader:
+            pred = model(x.to(device)).cpu()
+            total += float(weighted_bce(pred, target)) * len(x)
+            n += len(x)
+    return total / max(1, n)
+
+
 def train_once(train_ds, val_ds, device, epochs: int, seed: int = 0):
     from ml.tracknet.model import TrackNet, weighted_bce
 
@@ -66,7 +79,9 @@ def train_once(train_ds, val_ds, device, epochs: int, seed: int = 0):
     loader = DataLoader(train_ds, batch_size=BATCH, shuffle=True, num_workers=0)
     val_loader = DataLoader(val_ds, batch_size=BATCH, num_workers=0)
     optimizer = torch.optim.Adam(model.parameters(), lr=LR)
-    best_f1, best_state, best_epoch, bad = -1.0, None, 0, 0
+    # select/early-stop on val loss: F1 with 4 px tolerance stays 0 for many
+    # epochs while localization is still emerging (killed training at epoch 8)
+    best_loss, best_state, best_epoch, best_f1, bad = float("inf"), None, 0, 0.0, 0
     for epoch in range(epochs):
         model.train()
         running = 0.0
@@ -77,15 +92,19 @@ def train_once(train_ds, val_ds, device, epochs: int, seed: int = 0):
             loss.backward()
             optimizer.step()
             running += float(loss)
+        val_loss = evaluate_loss(model, val_loader, device)
         metrics = evaluate(model, val_loader, device)
         marker = ""
-        if metrics["f1"] > best_f1:
-            best_f1, best_epoch, bad = metrics["f1"], epoch, 0
+        if val_loss < best_loss:
+            best_loss, best_epoch, best_f1, bad = val_loss, epoch, metrics["f1"], 0
             best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
             marker = " *"
         else:
             bad += 1
-        print(f"  Epoche {epoch}: loss {running / max(1, len(loader)):.4f} val {metrics}{marker}")
+        print(
+            f"  Epoche {epoch}: loss {running / max(1, len(loader)):.4f} "
+            f"val_loss {val_loss:.4f} val {metrics}{marker}"
+        )
         if bad >= PATIENCE:
             break
     model.load_state_dict(best_state)

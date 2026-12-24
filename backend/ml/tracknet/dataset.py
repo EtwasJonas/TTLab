@@ -67,6 +67,16 @@ class TrackNetDataset(Dataset):
         # the inference grid (120 fps videos would otherwise give ~identical
         # neighbor frames with almost no temporal signal)
         self._fps_cache: dict[int, float] = {}
+        self._rotation_cache: dict[int, int] = {}
+
+    def _rotation(self, match_id: int) -> int:
+        # labels were made on display-rotated frames (labeling.py rotates);
+        # the raw video is rotated 180 deg for the ground-truth matches
+        if match_id not in self._rotation_cache:
+            from app.video_processor import get_display_rotation
+
+            self._rotation_cache[match_id] = get_display_rotation(self.videos[match_id])
+        return self._rotation_cache[match_id]
 
     def _fps(self, match_id: int) -> float:
         if match_id not in self._fps_cache:
@@ -110,6 +120,11 @@ class TrackNetDataset(Dataset):
         if frames is None:
             # unreadable video -> empty sample so batch shapes stay stable
             return torch.zeros(IN_CH, HEIGHT, WIDTH), torch.zeros((1, HEIGHT, WIDTH))
+        rotation = self._rotation(ann["match_id"])
+        if rotation:
+            from app.video_processor import rotate_frame
+
+            frames = np.stack([rotate_frame(f, rotation) for f in frames])
 
         do_flip = self.flip and np.random.rand() < 0.5
         gain = 1.0 + np.random.uniform(-0.25, 0.25) if self.brightness else 1.0
