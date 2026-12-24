@@ -55,8 +55,6 @@ def _get_session():
 
 def refine_from_window(x: np.ndarray, window_start: float, core_end: float) -> tuple[float | None, dict]:
     """Run the TCN on a ready-built (T, F) window and decode the refined end."""
-    import numpy as np
-
     from ml.endmodel.decode import decode_end
 
     session = _get_session()
@@ -86,8 +84,6 @@ def refine_end(
     ball_detector=None,
 ) -> tuple[float | None, dict]:
     """Returns (refined_end | None, diagnostics). None = keep the original end."""
-    import numpy as np
-
     from ml.features import audio, ball
 
     window_start = max(0.0, core_end - WINDOW_BEFORE)

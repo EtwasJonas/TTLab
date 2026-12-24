@@ -80,15 +80,19 @@ class TrackNet(nn.Module):
 
 
 def weighted_bce(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """TrackNetV2 weighted BCE (official custom_loss, w = prediction).
+    """Plain BCE over the heatmap.
 
-    L = -[(1-p)^2 * t * log(p) + p^2 * (1-t) * log(1-p)]: confident correct
-    pixels cost ~0, confident wrong pixels cost a lot (focal-like).
+    The official TrackNetV2 wBCE (w = prediction) has a stable constant-output
+    equilibrium when positives are ~0.1% of pixels: the (1-p)^2 factor dampens
+    the blob gradient below the background term, and training collapses to a
+    near-constant heatmap (measured: loss 0.0007, F1 0.0 even on train frames).
+    Plain BCE gives blob pixels gradient ~1/p, so localization is the steepest
+    descent direction and training escapes the constant minimum.
     """
     eps = 1e-7
     p = pred.clamp(eps, 1 - eps)
     t = target.clamp(0.0, 1.0)
-    loss = -((1 - p) ** 2 * t * torch.log(p) + p**2 * (1 - t) * torch.log(1 - p))
+    loss = -(t * torch.log(p) + (1 - t) * torch.log(1 - p))
     return loss.mean()
 
 

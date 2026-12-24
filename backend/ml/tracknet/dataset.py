@@ -1,11 +1,12 @@
 """TrackNet training dataset from the TTLab labeling export.
 
-Samples are 3 consecutive frames (f-1, f, f+1) around each labeled frame
-pulled straight from the match videos; the CENTER frame is supervised (our
-labels are sparse). Targets: Gaussian heatmap (sigma 2.5) at the bbox center
-of the labeled ball; has_ball=False frames give empty heatmaps (negatives).
+Samples are 3 frames spaced at 25 fps (f-context, f, f+context) around each
+labeled frame pulled straight from the match videos; the CENTER frame is
+supervised (our labels are sparse). Targets: Gaussian heatmap (sigma 2.5) at
+the bbox center of the labeled ball; has_ball=False frames give empty
+heatmaps (negatives).
 
-Split: by match_id (leave-one-match-out), consistent with the end model.
+Split happens in train.py: whole-match holdout or temporal tail (temporal_frac).
 """
 
 import json
@@ -82,13 +83,22 @@ class TrackNetDataset(Dataset):
         if not cap.isOpened():
             return None
         try:
+            # one seek, then grab/read forward (3 seeks per sample was the
+            # dominant training cost on 120 fps H.264 videos)
+            targets = [max(0, frame_index - context), frame_index, frame_index + context]
+            cap.set(cv2.CAP_PROP_POS_FRAMES, targets[0])
             frames = []
-            for offset in (-context, 0, context):
-                cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, frame_index + offset))
+            pos = targets[0]
+            for t in targets:
+                while pos < t:
+                    if not cap.grab():
+                        return None
+                    pos += 1
                 ok, frame = cap.read()
                 if not ok or frame is None:
                     return None
                 frames.append(frame)
+                pos += 1
             return np.stack(frames)
         finally:
             cap.release()

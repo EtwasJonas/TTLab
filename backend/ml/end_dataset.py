@@ -7,6 +7,9 @@ stops, which keeps train/inference layouts identical.
 
 Targets: 1 between desired_start and desired_end with a sin^2 ramp over the
 4 frames at both edges (TTNet-style soft labels). not_a_rally clips -> all 0.
+Only human-confirmed labels count (ml.end_eval.is_labeled). Note: the first
+labels (15.12.2026) were recorded with a 0.3 s end padding active, so
+good-as-is labels from that batch carry that tail; treat as label noise.
 
 Folds are split strictly BY MATCH (leave-one-match-out).
 """
@@ -93,34 +96,37 @@ def build_window(feats: np.ndarray, times: np.ndarray, anchor: float, desired: t
 
 
 def build_folds(force: bool = False) -> list[dict]:
+    from ml.end_eval import is_labeled, label_end
+
     labels = load_all_labels()
     by_match: dict[int, list] = {}
     for (match_id, rally_id), label in labels.items():
-        # usable = reviewed with desired bounds or flagged not_a_rally
-        has_bounds = label.get("desired_end") is not None or label.get("good")
-        if not (has_bounds or label.get("not_a_rally")):
+        if not is_labeled(label):
             continue
         by_match.setdefault(match_id, []).append((rally_id, label))
 
     features_cache: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    for match_id in sorted(by_match):
+        try:
+            features_cache[match_id] = load_features(match_id)
+        except SystemExit as e:
+            print(f"[WARNUNG] Match {match_id} uebersprungen: {e}")
     folds = []
-    match_ids = sorted(by_match)
-    for held_out in match_ids:
+    for held_out in sorted(features_cache):
         out_path = os.path.join(OUT_DIR, f"fold_{held_out}.npz")
         if os.path.exists(out_path) and not force:
             folds.append({"held_out": held_out, "path": out_path, "skipped": True})
             continue
         windows, targets, meta = [], [], []
-        for match_id in match_ids:
-            try:
-                features_cache[match_id] = load_features(match_id)
-            except SystemExit as e:
-                print(f"[WARNUNG] Match {match_id} uebersprungen: {e}")
-                continue
+        for match_id in sorted(features_cache):
             feats, times = features_cache[match_id]
             for rally_id, label in by_match[match_id]:
-                desired_end = label.get("desired_end") or label.get("clip_end")
-                desired_start = label.get("desired_start")
+                desired_end = label_end(label)
+                if desired_end is None:
+                    desired_end = label.get("clip_end")
+                if desired_end is None:
+                    continue
+                desired_start = label.get("desired_start") or label.get("clip_start")
                 if label.get("not_a_rally"):
                     desired = (desired_end + 1.0, desired_end)  # empty segment -> all-zero target
                 else:

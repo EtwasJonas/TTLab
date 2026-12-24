@@ -49,10 +49,10 @@ class EndTCN(nn.Module):
         return torch.sigmoid(self.head(h)).transpose(1, 2).squeeze(-1)  # (B, T)
 
 
-def split_groups(x: torch.Tensor) -> dict[str, torch.Tensor]:
-    """Split a flat (B, T, 90) feature tensor into the named groups."""
+def split_groups(x: torch.Tensor, groups: dict = GROUPS) -> dict[str, torch.Tensor]:
+    """Split a flat (B, T, sum(dims)) feature tensor into the given groups."""
     out, offset = {}, 0
-    for name, dim in GROUPS.items():
+    for name, dim in groups.items():
         out[name] = x[:, :, offset : offset + dim]
         offset += dim
     return out

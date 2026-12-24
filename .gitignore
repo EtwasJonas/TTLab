@@ -18,13 +18,7 @@ build/
 *.tsbuildinfo
 
 # Daten & Generated
-data/videos/
-data/clips/
-data/db/
-data/datasets/
-data/models/
-data/boundary_review/
-data/settings.json
+data/
 *.db
 
 # ML-Training (V0.6): Trainings-Läufe und Umgebung auf dem Trainings-PC

@@ -79,7 +79,7 @@ def train_fold(x_train, y_train, x_val, y_val, groups, seed: int = 0, verbose: b
         perm = torch.randperm(len(x_train_t))
         for i in range(0, len(perm), BATCH):
             idx = perm[i : i + BATCH]
-            pred = model(split_groups(x_train_t[idx]))
+            pred = model(split_groups(x_train_t[idx], groups))
             loss = _weighted_bce(pred, y_train_t[idx])
             optimizer.zero_grad()
             loss.backward()
@@ -87,7 +87,7 @@ def train_fold(x_train, y_train, x_val, y_val, groups, seed: int = 0, verbose: b
 
         model.eval()
         with torch.no_grad():
-            val_pred = model(split_groups(x_val_t))
+            val_pred = model(split_groups(x_val_t, groups))
             val_loss = float(_weighted_bce(val_pred, y_val_t))
         if val_loss < best_val - 1e-4:
             best_val, best_epoch, bad = val_loss, epoch, 0
@@ -103,17 +103,16 @@ def train_fold(x_train, y_train, x_val, y_val, groups, seed: int = 0, verbose: b
     return model, best_epoch
 
 
-def predict_ends(model, x, y, batch: int = 32):
+def predict_ends(model, x, y, batch: int = 32, groups: dict = None):
     import torch
     from ml.endmodel.decode import decode_end, target_end
-    from ml.endmodel.model import split_groups
+    from ml.endmodel.model import GROUPS, split_groups
 
-    import numpy as np
-
+    groups = groups or GROUPS
     preds = []
     with torch.no_grad():
         for i in range(0, len(x), batch):
-            preds.append(model(split_groups(torch.from_numpy(x[i : i + batch]))).numpy())
+            preds.append(model(split_groups(torch.from_numpy(x[i : i + batch]), groups)).numpy())
     prob = np.concatenate(preds, axis=0)
     pred_ends = [decode_end(prob[j]) for j in range(len(prob))]
     target_ends = [target_end(y[j]) for j in range(len(y))]
@@ -121,7 +120,7 @@ def predict_ends(model, x, y, batch: int = 32):
 
 
 def run(groups: dict, folds_only: bool, tag: str, epochs: int = MAX_EPOCHS, lr: float = LR, patience: int = PATIENCE) -> dict:
-    from ml.end_dataset import OUT_DIR as FOLD_DIR, FEATURE_ORDER, GRID_FPS as _
+    from ml.end_dataset import OUT_DIR as FOLD_DIR, FEATURE_ORDER
     from ml.endmodel.model import GROUPS
 
     # feature-group slicing against the full 90-dim dataset layout
@@ -158,7 +157,7 @@ def run(groups: dict, folds_only: bool, tag: str, epochs: int = MAX_EPOCHS, lr: 
         model, best_epoch = train_fold(x[~is_val], y[~is_val], x[is_val], y[is_val], selected,
                                        epochs=epochs, lr=lr, patience=patience)
         best_epochs.append(best_epoch + 1)
-        _, pred_ends, target_ends = predict_ends(model, x[is_val], y[is_val])
+        _, pred_ends, target_ends = predict_ends(model, x[is_val], y[is_val], groups=selected)
         metrics = _metrics(pred_ends, target_ends)
         results["folds"][held_out] = metrics
         all_pred_ends.extend(pred_ends)
@@ -171,8 +170,10 @@ def run(groups: dict, folds_only: bool, tag: str, epochs: int = MAX_EPOCHS, lr: 
     if not folds_only:
         median_epochs = max(5, int(np.median(best_epochs))) if best_epochs else epochs
         print(f"Finalmodell: Training auf allen Matches ({median_epochs} Epochen) ...")
-        x_all = np.concatenate([np.load(p)["x"][:, :, cols] for p in fold_paths], axis=0)
-        y_all = np.concatenate([np.load(p)["y"] for p in fold_paths], axis=0)
+        # every fold file holds the identical x/y set, only is_val differs
+        with np.load(fold_paths[0]) as data:
+            x_all = data["x"][:, :, cols]
+            y_all = data["y"]
         model, _ = train_fold(x_all, y_all, x_all[:1], y_all[:1], selected,
                               epochs=median_epochs, lr=lr, patience=patience)  # val unused
         os.makedirs(OUT_DIR, exist_ok=True)

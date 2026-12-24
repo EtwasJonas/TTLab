@@ -108,7 +108,7 @@ def _ball_features_yolo(
         index += 1
         if progress and index % 2000 == 0:
             print(f"  Ball-Features: Frame {index}/{total or '?'}")
-        if index / fps > window_end + 1.0:
+        if t_start + index / fps > window_end + 1.0:
             break
     cap.release()
 

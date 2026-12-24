@@ -22,7 +22,6 @@ DATA_DIR = os.path.normpath(
 )
 DB_PATH = os.path.join(DATA_DIR, "db", "ttlab.db")
 FEATURES_DIR = os.path.join(DATA_DIR, "features")
-GROUND_TRUTH_MATCHES = (2, 7)  # features may be built, rows are never modified
 
 
 def _save_npz(path: str, **arrays) -> None:
@@ -148,7 +147,10 @@ def main():
     finally:
         con.close()
     for match_id in ids:
-        build_match(match_id, force=args.force)
+        try:
+            build_match(match_id, force=args.force)
+        except SystemExit as e:
+            print(f"[WARNUNG] Match {match_id} uebersprungen: {e}")
     return 0
 
 

@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from app.ball_detector import create_ball_detector
-from app.end_model import is_enabled as end_model_enabled
+from app import end_model
 from app.video_processor import get_display_rotation, rotate_frame
 
 
@@ -499,7 +499,7 @@ class RallyDetector:
         # Rally-end refinement (opt-in via TTLAB_END_MODEL=on): the TCN looks
         # at a window around each candidate's core_end and moves it earlier
         # only when the model is confident the tail is out of play.
-        if end_model_enabled():
+        if end_model.is_enabled():
             t_refine = time.time()
             refined_count = 0
             refined_candidates = []

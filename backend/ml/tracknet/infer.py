@@ -78,7 +78,6 @@ def track_ball(
     t_count = max(1, int(np.ceil(duration * GRID_FPS)))
     times = np.arange(t_count, dtype=np.float32) / GRID_FPS
 
-    rotation_value = None
     from app.video_processor import get_display_rotation
 
     rotation_value = get_display_rotation(video_path)
@@ -95,7 +94,12 @@ def track_ball(
         nonlocal pending, last_visible
         if not pending:
             return
-        stack = np.stack([np.concatenate(frames, axis=2) for _, frames in pending])
+        # same tensor layout as training (dataset.py): RGB, 0-1, (9, H, W)
+        def to_tensor(frames):
+            rgb = np.stack([f[:, :, ::-1] for f in frames])  # (3, H, W, 3)
+            return rgb.transpose(0, 3, 1, 2).reshape(9, HEIGHT, WIDTH).astype(np.float32) / 255.0
+
+        stack = np.stack([to_tensor(frames) for _, frames in pending])
         heatmaps = session.run(None, {input_name: stack})[0]
         for (slot, _), hm in zip(pending, heatmaps):
             det = _decode(hm[0])
@@ -136,7 +140,7 @@ def track_ball(
         if not ok or frame is None:
             break
         frames_read += 1
-        slot = int(round(frames_read / fps * GRID_FPS))
+        slot = int(round((frames_read - 1) / fps * GRID_FPS))
         if slot > last_slot:
             if slot >= t_count:
                 break

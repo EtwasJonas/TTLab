@@ -16,9 +16,14 @@ class StubSession:
 
     def __init__(self):
         self.calls = 0
+        self.inputs = []
 
     def run(self, _none, feeds):
         x = feeds["features"]
+        assert x.ndim == 4 and x.shape[1] == 9 and x.shape[2:] == (HEIGHT, WIDTH)
+        assert x.dtype == np.float32
+        assert float(x.min()) >= 0.0 and float(x.max()) <= 1.0
+        self.inputs.append(x)
         n = x.shape[0]
         out = np.zeros((n, 1, HEIGHT, WIDTH), dtype=np.float32)
         for i in range(n):
@@ -46,12 +51,15 @@ def stubbed_session(monkeypatch):
 def _write_video(path, frames: int, fps: float = 30.0):
     writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), fps, (64, 48))
     frame = np.zeros((48, 64, 3), dtype=np.uint8)
+    frame[:, :] = (10, 20, 30)  # BGR
     for _ in range(frames):
         writer.write(frame)
     writer.release()
 
 
 def test_weighted_bce_pushes_the_right_way():
+    import math
+
     import torch
 
     from ml.tracknet.model import weighted_bce
@@ -59,10 +67,14 @@ def test_weighted_bce_pushes_the_right_way():
     def f(p, t):
         return float(weighted_bce(torch.full((1, 1, 1, 1), p), torch.full((1, 1, 1, 1), t)))
 
-    assert f(0.9, 1.0) < 0.05  # ball pixel, correct -> cheap
-    assert f(0.1, 1.0) > 1.0  # ball pixel, missed -> expensive
-    assert f(0.9, 0.0) > 1.0  # background, false positive -> expensive
-    assert f(0.1, 0.0) < 0.05  # background, correct -> cheap
+    # plain BCE: cost = -log(p) on ball pixels, -log(1-p) on background
+    assert abs(f(0.9, 1.0) - -math.log(0.9)) < 1e-3
+    assert f(0.1, 1.0) > 2.0  # ball pixel, missed -> expensive
+    assert f(0.9, 0.0) > 2.0  # background, false positive -> expensive
+    assert abs(f(0.1, 0.0) - -math.log(0.9)) < 1e-3
+    # blob pixels at low p get a steep 1/p gradient, so localization is the
+    # steepest descent direction (the old wBCE collapsed to a constant here)
+    assert f(0.05, 1.0) - f(0.1, 1.0) > 0.5
 
 
 def test_track_ball_grid_alignment(tmp_path, stubbed_session):
@@ -77,6 +89,12 @@ def test_track_ball_grid_alignment(tmp_path, stubbed_session):
     slots = np.nonzero(visible)[0]
     assert np.all(np.diff(slots) <= 5)
     assert np.all((feats[visible, 0] > 0.1) & (feats[visible, 0] < 0.6))
+    assert slots[0] < 4  # first slot reached (no off-by-one)
+    # model input matches training: per frame RGB order, 3 spatially identical frames
+    x = stubbed_session.inputs[0]
+    assert abs(float(x[0, 0].mean()) - 30 / 255.0) < 0.03  # R
+    assert abs(float(x[0, 1].mean()) - 20 / 255.0) < 0.03  # G
+    assert abs(float(x[0, 2].mean()) - 10 / 255.0) < 0.03  # B
 
 
 def test_track_ball_window_offset(tmp_path, stubbed_session):

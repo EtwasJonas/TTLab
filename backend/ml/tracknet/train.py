@@ -101,6 +101,7 @@ def main():
     )
     parser.add_argument("--final", action="store_true", help="Auf allen Matches trainieren")
     parser.add_argument("--epochs", type=int, default=MAX_EPOCHS)
+    parser.add_argument("--limit", type=int, default=None, help="nur die ersten N Train-Frames (Rauchtest)")
     args = parser.parse_args()
 
     from ml.tracknet.dataset import TrackNetDataset
@@ -120,15 +121,22 @@ def main():
         results["state"] = state_path
         print(f"Finalmodell gespeichert: {state_path}")
     else:
-        val_ds = TrackNetDataset(temporal_frac=args.val_frac)
-        val_keys = {(a["match_id"], a["frame_index"]) for a in val_ds.items}
+        base = TrackNetDataset()
         train_ds = TrackNetDataset(flip=True, brightness=True)
-        train_ds.items = [
-            a for a in train_ds.items if (a["match_id"], a["frame_index"]) not in val_keys
-        ]
         if args.val_match is not None:
-            val_ds.items = [a for a in val_ds.items if a["match_id"] == args.val_match]
-        print(f"Train: {len(train_ds)} Frames, Val: {len(val_ds)} Frames (letzte {args.val_frac:.0%})")
+            # whole-match holdout: no frame of the validation match leaks into train
+            val_ds = TrackNetDataset()
+            val_ds.items = [a for a in base.items if a["match_id"] == args.val_match]
+            train_ds.items = [a for a in base.items if a["match_id"] != args.val_match]
+        else:
+            val_ds = TrackNetDataset(temporal_frac=args.val_frac)
+            val_keys = {(a["match_id"], a["frame_index"]) for a in val_ds.items}
+            train_ds.items = [
+                a for a in base.items if (a["match_id"], a["frame_index"]) not in val_keys
+            ]
+        if args.limit:
+            train_ds.items = train_ds.items[: args.limit]
+        print(f"Train: {len(train_ds)} Frames, Val: {len(val_ds)} Frames")
         model, best_epoch, best_f1 = train_once(train_ds, val_ds, device, args.epochs)
         results[f"fold_temporal_{args.val_frac}"] = {"best_epoch": best_epoch, "f1": best_f1}
         os.makedirs(OUT_DIR, exist_ok=True)

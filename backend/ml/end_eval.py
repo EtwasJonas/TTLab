@@ -22,26 +22,49 @@ DATA_DIR = os.path.normpath(
 )
 REVIEW_DIR = os.path.join(DATA_DIR, "boundary_review")
 DB_PATH = os.path.join(DATA_DIR, "db", "ttlab.db")
-GROUND_TRUTH_MATCHES = (2, 7)  # never modified, may be evaluated read-only
+def _differs(a, b) -> bool:
+    return a is not None and b is not None and abs(float(a) - float(b)) > 0.01
+
+
+def is_labeled(label: dict) -> bool:
+    """Human-confirmed label: good, not_a_rally, or desired bounds changed.
+
+    The review page pre-fills desired_start/end with the clip bounds, so a
+    rally where only end_type or a note was set must not count as labeled.
+    """
+    if label.get("good") or label.get("not_a_rally"):
+        return True
+    return _differs(label.get("desired_start"), label.get("clip_start")) or _differs(
+        label.get("desired_end"), label.get("clip_end")
+    )
+
+
+def label_end(label: dict) -> float | None:
+    """Human-marked point end (core-end estimate) or None."""
+    end = label.get("desired_end")
+    if end is None and label.get("good"):
+        end = label.get("clip_end")
+    return float(end) if end is not None else None
 
 
 def load_labels() -> dict:
-    """All review labels: {(match_id, rally_id): {"clip_end", "desired_end", "good", ...}}."""
+    """All reviewed rally ends: {(match_id, rally_id): {"desired_end": seconds}}.
+
+    Note: the 32 labels from 15.12.2026 were recorded while a 0.3 s end
+    padding was active — good-as-is labels carry that tail in clip_end.
+    """
     labels = {}
     for path in sorted(glob.glob(os.path.join(REVIEW_DIR, "match_*.json"))):
         match_id = int(os.path.basename(path)[6:-5])
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         for rally_id, label in data.get("rallies", {}).items():
-            desired_end = label.get("desired_end")
-            if desired_end is None and label.get("good"):
-                desired_end = label.get("clip_end")
+            if not is_labeled(label) or label.get("not_a_rally"):
+                continue
+            desired_end = label_end(label)
             if desired_end is None:
                 continue
-            labels[(match_id, int(rally_id))] = {
-                "clip_end": label.get("clip_end"),
-                "desired_end": float(desired_end),
-            }
+            labels[(match_id, int(rally_id))] = {"desired_end": desired_end}
     return labels
 
 

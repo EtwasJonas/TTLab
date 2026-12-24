@@ -29,6 +29,17 @@ def test_end_tcn_forward_shapes():
     assert float(out.min()) >= 0.0 and float(out.max()) <= 1.0
 
 
+def test_split_groups_selected_ball_only():
+    # ablation subset: x carries only the selected columns
+    x = torch.arange(2 * 5 * 6, dtype=torch.float32).reshape(2, 5, 6)
+    groups = split_groups(x, {"ball": 6})
+    assert groups["ball"].shape == (2, 5, 6)
+    assert float(groups["ball"][0, 0, 0]) == 0.0
+    model = EndTCN(groups={"ball": 6})
+    out = model(groups)
+    assert out.shape == (2, 5)
+
+
 def test_weighted_bce_and_metrics():
     pred = torch.full((1, 40), 0.5)
     target = torch.zeros(1, 40)

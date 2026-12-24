@@ -33,6 +33,26 @@ def test_load_labels_uses_desired_end_and_good_fallback(tmp_path):
     assert (9, 3) not in labels  # neither desired_end nor good
 
 
+def test_load_labels_skips_touched_but_unlabeled_and_not_a_rally(tmp_path):
+    _write_labels(
+        tmp_path,
+        {
+            # only end_type set: desired bounds still equal the clip bounds
+            "1": {"clip_start": 1.0, "clip_end": 5.0, "desired_start": 1.0, "desired_end": 5.0,
+                  "good": False, "end_type": "net"},
+            "2": {"clip_start": 1.0, "clip_end": 5.0, "desired_start": 1.0, "desired_end": 4.0,
+                  "good": False},
+            "3": {"clip_start": 1.0, "clip_end": 5.0, "desired_start": 1.0, "desired_end": 5.0,
+                  "good": False, "not_a_rally": True},
+        },
+    )
+    with patch.object(end_eval, "REVIEW_DIR", str(tmp_path / "boundary_review")):
+        labels = end_eval.load_labels()
+    assert (9, 1) not in labels  # touched but not confirmed
+    assert labels[(9, 2)]["desired_end"] == 4.0
+    assert (9, 3) not in labels  # handling clip, no real end
+
+
 def test_metrics_counts_cut_and_overrun(tmp_path):
     _write_labels(
         tmp_path,
