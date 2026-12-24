@@ -137,6 +137,9 @@ class BoundaryReviewRally(BaseModel):
     desired_end: float
     good: bool = False
     note: str = ""
+    end_type: Optional[str] = None
+    throwback_start: Optional[float] = None
+    not_a_rally: bool = False
 
 
 class BoundaryReviewUpdate(BaseModel):

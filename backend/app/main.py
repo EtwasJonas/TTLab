@@ -843,6 +843,11 @@ async def put_boundary_review(
             "desired_end": round(float(item.desired_end), 3),
             "good": bool(item.good),
             "note": (item.note or "").strip()[:2000],
+            "end_type": (item.end_type or "").strip()[:20] or None,
+            "throwback_start": (
+                round(float(item.throwback_start), 3) if item.throwback_start is not None else None
+            ),
+            "not_a_rally": bool(item.not_a_rally),
             "updated_at": now,
         }
     return boundary_review.save_reviews(match_id, stored)

@@ -93,6 +93,9 @@ export interface BoundaryReviewRally {
   desired_end: number;
   good: boolean;
   note: string;
+  end_type?: string | null;
+  throwback_start?: number | null;
+  not_a_rally?: boolean;
   updated_at?: string;
 }
 

@@ -170,6 +170,9 @@ export default function BoundaryReview() {
                 desired_end: review.desired_end,
                 good: review.good,
                 note: review.note,
+                end_type: review.end_type ?? null,
+                throwback_start: review.throwback_start ?? null,
+                not_a_rally: review.not_a_rally ?? false,
               },
             ])
           ),
@@ -219,6 +222,21 @@ export default function BoundaryReview() {
       ? Math.abs(savedCurrent.desired_start - currentRally.start_time) > 0.01 ||
         Math.abs(savedCurrent.desired_end - currentRally.end_time) > 0.01
       : false;
+
+  const labeledCount = useMemo(
+    () =>
+      rallies.filter((r) => {
+        const s = reviews[String(r.id)];
+        return (
+          s &&
+          (s.good ||
+            s.not_a_rally ||
+            Math.abs(s.desired_start - r.start_time) > 0.01 ||
+            Math.abs(s.desired_end - r.end_time) > 0.01)
+        );
+      }).length,
+    [rallies, reviews]
+  );
 
   const matchDuration = currentMatch?.duration ?? null;
   const previewStart = currentRally ? Math.max(0, currentRally.start_time - PREVIEW_PADDING) : 0;
@@ -380,6 +398,12 @@ export default function BoundaryReview() {
       if (event.code === "Space") {
         event.preventDefault();
         togglePlay();
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        seekTo((videoRef.current?.currentTime ?? 0) - (event.shiftKey ? 1 : 0.1));
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        seekTo((videoRef.current?.currentTime ?? 0) + (event.shiftKey ? 1 : 0.1));
       } else if (event.key === "[") {
         event.preventDefault();
         setBoundaryFromPlayhead("start");
@@ -466,6 +490,9 @@ export default function BoundaryReview() {
               <span className="text-sm font-semibold text-slate-200">
                 {t(language, "review.rallies")} ({rallies.length})
               </span>
+              <span className="text-xs text-emerald-300/80">
+                {t(language, "review.labeled", { labeled: labeledCount, total: rallies.length })}
+              </span>
               <span className="text-xs text-slate-500">
                 {saveState === "saving"
                   ? t(language, "review.save.saving")
@@ -511,18 +538,22 @@ export default function BoundaryReview() {
                       </span>
                       <span
                         className={`text-xs ${
-                          saved?.good
-                            ? "text-emerald-300"
-                            : adjusted
-                              ? "text-sky-300"
-                              : "text-slate-500"
+                          saved?.not_a_rally
+                            ? "text-amber-300"
+                            : saved?.good
+                              ? "text-emerald-300"
+                              : adjusted
+                                ? "text-sky-300"
+                                : "text-slate-500"
                         }`}
                       >
-                        {saved?.good
-                          ? t(language, "review.status.good")
-                          : adjusted
-                            ? t(language, "review.status.adjusted")
-                            : t(language, "review.status.unreviewed")}
+                        {saved?.not_a_rally
+                          ? t(language, "review.status.not_rally")
+                          : saved?.good
+                            ? t(language, "review.status.good")
+                            : adjusted
+                              ? t(language, "review.status.adjusted")
+                              : t(language, "review.status.unreviewed")}
                       </span>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-slate-400">
@@ -839,6 +870,51 @@ export default function BoundaryReview() {
                       {t(language, "review.reset")}
                     </button>
                   </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-1.5 text-xs text-slate-400">
+                      {t(language, "review.end_type")}
+                      <select
+                        value={currentReview.end_type ?? ""}
+                        onChange={(e) =>
+                          updateReview({ end_type: e.target.value || null })
+                        }
+                        className="rounded-lg border border-white/10 bg-white/[0.06] px-2 py-1.5 text-sm text-white outline-none focus:border-pink-400/60"
+                      >
+                        <option value="" className="bg-[#101622]">
+                          {t(language, "review.end_type.unknown")}
+                        </option>
+                        {(["net", "out", "missed", "winner", "let"] as const).map((kind) => (
+                          <option key={kind} value={kind} className="bg-[#101622]">
+                            {t(language, `review.end_type.${kind}`)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      onClick={() => updateReview({ throwback_start: round2(absTime) })}
+                      className="rounded-lg bg-white/[0.08] px-3 py-2 text-xs text-slate-100 hover:bg-white/[0.14]"
+                      title={t(language, "review.throwback.title")}
+                    >
+                      {t(language, "review.throwback")}
+                    </button>
+                    {currentReview.throwback_start != null && (
+                      <button
+                        onClick={() => updateReview({ throwback_start: null })}
+                        className="rounded-lg bg-white/[0.06] px-2 py-2 text-xs text-slate-400 hover:bg-white/[0.12]"
+                      >
+                        ✕ {formatTime(currentReview.throwback_start)}
+                      </button>
+                    )}
+                  </div>
+                  <label className="flex w-fit items-center gap-2 text-xs text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={currentReview.not_a_rally ?? false}
+                      onChange={(e) => updateReview({ not_a_rally: e.target.checked })}
+                      className="h-4 w-4 accent-pink-400"
+                    />
+                    {t(language, "review.not_a_rally")}
+                  </label>
                   <label className="block text-xs text-slate-400" htmlFor="review-note">
                     {t(language, "review.note")}
                   </label>
