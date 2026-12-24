@@ -173,8 +173,49 @@ trimmed below min duration; M7 loses 1 dense all-same), tails shortened by ~0.4�
 so the old anchor still holds; measured variant appended as `variants.trimmed` in
 `boundary_results.json`.
 
-### Human-labeled boundary tuning (15.12.2026, branch `rally-boundaries`)
+### Rally-end ML pipeline (24.12.2026, branch `rally-boundaries`, phases 0–6 code complete)
 
+Learned rally-end refinement: the existing pipeline keeps finding WHERE rallies are; a small TCN
+decides WHEN each one ends. Plan: `~/.opencode/plan/rally-end-detection.md`.
+
+- **Metric (`ml.end_eval.py`):** end error vs. human review labels. Baseline on match 7's 32
+  labels: **MAE 1.50 s, bias +1.36 s, 18.8 % within 0.3 s, cut_rate 12.5 %**.
+- **Labeling (phase 1):** `/review` now has end-type (net/out/missed/winner/let), throwback-start
+  marker, "not a rally" flag, arrow-key seeking, labeled counter. New label fields flow through
+  schema → PUT → storage. **USER TASK: ≥ 300 rally ends across ≥ 4 matches** (only match 7's 32
+  exist; match 11's 12 labels point to a deleted video and are unusable).
+- **Features (phase 2, `ml/features/`):** 25 fps grid per video, cached in `data/features/match_X/`:
+  audio (68: log-mel + 10 kHz impact band + onset/centroid; decoded via **ffmpeg** — librosa's
+  audioread DEADLOCKS on these MOVs), ball (6: x/y, vx/vy, detection confidence as visibility,
+  side vs. table centroid), pose (16 zero stub until phase 3 poses land). Videos are 120 fps —
+  feature scans grab-skip to grid frames only (~5× faster than naive).
+- **TrackNet tracker (phase 3, `ml/tracknet/`):** 3-frame U-Net → heatmap (σ 2.5), context frames
+  spaced at 25 fps, official wBCE **with w = prediction** (a target-weighted variant trains
+  backwards — regression test in `tests/test_tracknet_infer.py`). v1/v2 runs (broken loss) F1 0.0;
+  v3 with the fixed loss is training. **This machine has NO NVIDIA GPU anymore** (AMD 890M iGPU) —
+  torch is CPU-only; training ~4 h/30 epochs. All 618 ball labels are from match 2 (615) + match 4
+  (3) → only temporal split possible until more matches are labeled. **USER TASK: ~1000 more
+  labeled ball frames.**
+- **Dataset (phase 4, `ml/end_dataset.py`):** end-anchored 16 s windows (12 s before / 4 s after
+  the anchor), sin²-soft in-play targets, strict per-match folds.
+- **End TCN (phase 5, `ml/endmodel/`):** per-group projections → dilated TCN → per-frame in-play
+  probability; hysteresis decode (enter 0.6 / exit 0.4 / hold 0.4 s). Ablation runner for
+  audio/ball/+pose. Smoke result (overfit on 32 match-7 clips, NOT generalizable): refined ends
+  MAE 1.07 s but **bias −1.07 s and cut_rate 35 %** — the never-cut guard (mean P < 0.2 over the
+  cut part) is NOT sufficient with an underconfident model. Do not tune thresholds before more
+  labels exist.
+- **Integration (phase 6, `app/end_model.py`):** `TTLAB_END_MODEL=off` default; `on` refines
+  candidate `core_end` (clip bounds follow automatically via the core±padding logic). Model files
+  live in `data/models/end/` and `data/models/tracknet/` subdirectories — `find_model_file()`
+  picks the NEWEST `data/models/*.onnx` as the ball detector, so end-model/tracker ONNX files must
+  never land in the top level (that hijacked the whole pipeline once).
+- **Fast evaluation (`ml.refine_eval.py`):** slices cached features instead of re-scanning video
+  (seconds instead of hours). Runtime path `refine_end()` still scans per window — at analysis
+  time the hook must reuse already-computed ball features, otherwise phase 6 adds ~4 min/rally.
+- 142 backend tests green; frontend build/typecheck green. Torch 2.6.0+cpu installed in the venv
+  (the cu118 wheel is useless here), onnx added.
+
+### Human-labeled boundary tuning (15.12.2026, branch `rally-boundaries`)
 User reviewed 37 clips needing changes + 7 good-as-is across matches 7 and 11 (44 labels stored
 locally in `data/boundary_review/`, never committed). Analysis: clip starts were mostly right
 (match 11 all 12, match 7 24 of 32), but ends ran long with post-rally ball handling (+1.90 s mean
