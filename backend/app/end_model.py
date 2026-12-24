@@ -24,8 +24,12 @@ def is_enabled() -> bool:
 
 
 def model_path() -> str:
+    # subdirectory on purpose: find_model_file() picks the newest *.onnx in
+    # data/models/ as the BALL detector — the end model must stay invisible
     return os.path.normpath(
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "models", "rally_end_tcn.onnx")
+        os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "models", "end", "rally_end_tcn.onnx"
+        )
     )
 
 

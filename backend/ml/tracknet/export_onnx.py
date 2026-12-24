@@ -20,7 +20,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", default="tracknet_temporal.pt")
-    parser.add_argument("--out", default=os.path.join(MODELS_DIR, "ball_tracknet.onnx"))
+    parser.add_argument("--out", default=os.path.join(MODELS_DIR, "tracknet", "ball_tracknet.onnx"))
     args = parser.parse_args()
 
     state_path = os.path.join(STATE_DIR, args.state)

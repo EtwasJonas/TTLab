@@ -22,9 +22,11 @@ _session_path = None
 
 
 def find_tracknet_model() -> Optional[str]:
+    # subdirectory: find_model_file() treats the newest data/models/*.onnx as
+    # the YOLO ball detector — the tracker must stay invisible to it
     path = os.path.normpath(
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data",
-                     "models", "ball_tracknet.onnx")
+                     "models", "tracknet", "ball_tracknet.onnx")
     )
     return path if os.path.exists(path) else None
 

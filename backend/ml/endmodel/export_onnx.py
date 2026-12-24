@@ -11,7 +11,7 @@ DATA_DIR = os.path.normpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data")
 )
 OUT_DIR = os.path.join(DATA_DIR, "endmodel")
-MODELS_DIR = os.path.join(DATA_DIR, "models")
+MODELS_DIR = os.path.join(DATA_DIR, "models", "end")
 
 
 def main():

@@ -35,7 +35,7 @@ def main():
         ).fetchone()
         rows = con.execute(
             "SELECT id, COALESCE(core_end, end_time) FROM rallies WHERE match_id=?", (args.match,)
-        ).all()
+        ).fetchall()
     finally:
         con.close()
     table_points = json.loads(table_points_raw) if table_points_raw else None
