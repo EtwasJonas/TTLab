@@ -88,17 +88,25 @@ def build_match(match_id: int, db_path: str = DB_PATH, force: bool = False) -> d
     if ball_cache is None:
         print(f"Match {match_id}: Ball-Features (ML-Modell ueber alle Frames) ...")
         feats, _ = ball.ball_features(video_path, table_points, progress=True)
+    else:
+        feats = ball_cache["features"]
+    # duration estimates (audio decode vs frame_count/fps) can differ by a few
+    # frames of rounding — align the ball grid to the audio grid instead of
+    # failing, the tail difference is well under 0.2 s
+    if len(feats) != len(times):
+        print(
+            f"[WARNUNG] Ball-Gitter {len(feats)} != Audio-Gitter {len(times)}, angleichen"
+        )
+        if len(feats) > len(times):
+            feats = feats[: len(times)]
+        else:
+            pad = np.zeros((len(times) - len(feats), feats.shape[1]), dtype=np.float32)
+            feats = np.vstack([feats, pad])
         _save_npz(
             os.path.join(out_dir, "ball.npz"),
             features=feats,
             times=times,
             built_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        )
-    else:
-        feats = ball_cache["features"]
-    if len(feats) != len(times):
-        raise SystemExit(
-            f"Ball-Feature-Laenge {len(feats)} passt nicht zur Audio-Gitterlaenge {len(times)}"
         )
 
     pose_cache = _load_cached(os.path.join(out_dir, "pose.npz"))

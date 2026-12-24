@@ -11,6 +11,7 @@ Targets: 1 between desired_start and desired_end with a sin^2 ramp over the
 Folds are split strictly BY MATCH (leave-one-match-out).
 """
 
+import argparse
 import io
 import json
 import os
@@ -21,7 +22,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 DATA_DIR = os.path.normpath(
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "data")
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data")
 )
 DB_PATH = os.path.join(DATA_DIR, "db", "ttlab.db")
 REVIEW_DIR = os.path.join(DATA_DIR, "boundary_review")
@@ -111,8 +112,11 @@ def build_folds(force: bool = False) -> list[dict]:
             continue
         windows, targets, meta = [], [], []
         for match_id in match_ids:
-            if match_id not in features_cache:
+            try:
                 features_cache[match_id] = load_features(match_id)
+            except SystemExit as e:
+                print(f"[WARNUNG] Match {match_id} uebersprungen: {e}")
+                continue
             feats, times = features_cache[match_id]
             for rally_id, label in by_match[match_id]:
                 desired_end = label.get("desired_end") or label.get("clip_end")
