@@ -80,11 +80,15 @@ class TrackNet(nn.Module):
 
 
 def weighted_bce(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """TrackNetV2/V3 weighted BCE with w = target (focal-like)."""
+    """TrackNetV2 weighted BCE (official custom_loss, w = prediction).
+
+    L = -[(1-p)^2 * t * log(p) + p^2 * (1-t) * log(1-p)]: confident correct
+    pixels cost ~0, confident wrong pixels cost a lot (focal-like).
+    """
     eps = 1e-7
-    y = target.clamp(eps, 1 - eps)
-    yhat = pred.clamp(eps, 1 - eps)
-    loss = (1 - y) ** 2 * yhat * torch.log(1 - yhat) + y**2 * (1 - yhat) * torch.log(yhat)
+    p = pred.clamp(eps, 1 - eps)
+    t = target.clamp(0.0, 1.0)
+    loss = -((1 - p) ** 2 * t * torch.log(p) + p**2 * (1 - t) * torch.log(1 - p))
     return loss.mean()
 
 

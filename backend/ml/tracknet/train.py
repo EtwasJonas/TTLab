@@ -22,9 +22,9 @@ DATA_DIR = os.path.normpath(
 )
 OUT_DIR = os.path.join(DATA_DIR, "tracknet")
 BATCH = 4
-LR = 1e-4
-MAX_EPOCHS = 40
-PATIENCE = 6
+LR = 1e-3  # official TrackNetV2 learning rate
+MAX_EPOCHS = 30
+PATIENCE = 8
 
 
 def evaluate(model, loader, device) -> dict:

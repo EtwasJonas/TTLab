@@ -51,6 +51,20 @@ def _write_video(path, frames: int, fps: float = 30.0):
     writer.release()
 
 
+def test_weighted_bce_pushes_the_right_way():
+    import torch
+
+    from ml.tracknet.model import weighted_bce
+
+    def f(p, t):
+        return float(weighted_bce(torch.full((1, 1, 1, 1), p), torch.full((1, 1, 1, 1), t)))
+
+    assert f(0.9, 1.0) < 0.05  # ball pixel, correct -> cheap
+    assert f(0.1, 1.0) > 1.0  # ball pixel, missed -> expensive
+    assert f(0.9, 0.0) > 1.0  # background, false positive -> expensive
+    assert f(0.1, 0.0) < 0.05  # background, correct -> cheap
+
+
 def test_track_ball_grid_alignment(tmp_path, stubbed_session):
     path = str(tmp_path / "clip.avi")
     _write_video(path, frames=90, fps=30.0)  # 3 s -> 75 grid slots

@@ -10,6 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from app.ball_detector import create_ball_detector
+from app.end_model import is_enabled as end_model_enabled
 from app.video_processor import get_display_rotation, rotate_frame
 
 
@@ -494,6 +495,35 @@ class RallyDetector:
 
         if progress_callback:
             progress_callback(65, "Rally-Kandidaten ermittelt")
+
+        # Rally-end refinement (opt-in via TTLAB_END_MODEL=on): the TCN looks
+        # at a window around each candidate's core_end and moves it earlier
+        # only when the model is confident the tail is out of play.
+        if end_model_enabled():
+            t_refine = time.time()
+            refined_count = 0
+            refined_candidates = []
+            for candidate in rally_candidates:
+                if len(candidate) <= 7:
+                    refined_candidates.append(candidate)
+                    continue
+                core_end = float(candidate[7])
+                try:
+                    refined, _diag = end_model.refine_end(
+                        video_path, core_end, table_points, ball_detector
+                    )
+                except Exception as e:
+                    print(f"[WARNUNG] End-Modell fehlgeschlagen: {e}")
+                    refined_candidates.append(candidate)
+                    continue
+                if refined is not None and float(candidate[6]) + 0.05 <= refined <= core_end:
+                    candidate = candidate[:7] + (refined,)
+                    refined_count += 1
+                refined_candidates.append(candidate)
+            rally_candidates = refined_candidates
+            print(
+                f"End-Modell: {refined_count} Ende(n) verfeinert ({time.time() - t_refine:.1f}s)"
+            )
 
         # Step 3: Filter and validate rallies, then classify highlights
         # relative to the best rally of this video.
