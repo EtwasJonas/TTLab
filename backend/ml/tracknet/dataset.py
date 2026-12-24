@@ -62,17 +62,28 @@ class TrackNetDataset(Dataset):
         self.items = items
         self.flip = flip
         self.brightness = brightness
+        # context frames are sampled at 25 fps spacing so training matches
+        # the inference grid (120 fps videos would otherwise give ~identical
+        # neighbor frames with almost no temporal signal)
+        self._fps_cache: dict[int, float] = {}
+
+    def _fps(self, match_id: int) -> float:
+        if match_id not in self._fps_cache:
+            cap = cv2.VideoCapture(self.videos[match_id])
+            self._fps_cache[match_id] = float(cap.get(cv2.CAP_PROP_FPS)) or 30.0
+            cap.release()
+        return self._fps_cache[match_id]
 
     def __len__(self) -> int:
         return len(self.items)
 
-    def _load_frames(self, video_path: str, frame_index: int) -> Optional[np.ndarray]:
+    def _load_frames(self, video_path: str, frame_index: int, context: int) -> Optional[np.ndarray]:
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
             return None
         try:
             frames = []
-            for offset in (-1, 0, 1):
+            for offset in (-context, 0, context):
                 cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, frame_index + offset))
                 ok, frame = cap.read()
                 if not ok or frame is None:
@@ -84,7 +95,8 @@ class TrackNetDataset(Dataset):
 
     def __getitem__(self, idx: int):
         ann = self.items[idx]
-        frames = self._load_frames(self.videos[ann["match_id"]], int(ann["frame_index"]))
+        context = max(1, round(self._fps(ann["match_id"]) / 25.0))
+        frames = self._load_frames(self.videos[ann["match_id"]], int(ann["frame_index"]), context)
         if frames is None:
             # unreadable video -> empty sample so batch shapes stay stable
             return torch.zeros(IN_CH, HEIGHT, WIDTH), torch.zeros((1, HEIGHT, WIDTH))

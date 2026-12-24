@@ -86,6 +86,7 @@ def track_ball(
     # ring buffer of the last 3 grid frames + pending prediction windows
     ring: list[tuple[int, np.ndarray]] = []  # (slot, resized frame)
     pending: list[tuple[int, list[np.ndarray]]] = []
+    next_center = 0  # stride pacing: next slot whose center should be predicted
     last_visible: Optional[tuple[int, float, float]] = None  # (slot, x, y)
 
     def flush():
@@ -120,34 +121,38 @@ def track_ball(
 
     cap.set(cv2.CAP_PROP_POS_MSEC, t_start * 1000) if t_start > 0 else None
     grid_frame_every = max(1.0, fps / GRID_FPS)  # video frames per grid slot
-    base_index = None
     frames_read = 0
     last_slot = -1
     while True:
+        if frames_read < int(round((last_slot + 1) * grid_frame_every)):
+            # not on the grid yet: grab (decode without conversion) and skip
+            if not cap.grab():
+                break
+            frames_read += 1
+            continue
         ok, frame = cap.read()
         if not ok or frame is None:
             break
-        if base_index is None:
-            # frame number after the seek (1-based) -> 0-based index
-            base_index = int(cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1
-        video_index = base_index + frames_read
         frames_read += 1
-        if video_index < int(round((last_slot + 1) * grid_frame_every)):
-            continue
-        slot = int(round(video_index / fps * GRID_FPS))
+        slot = int(round(frames_read / fps * GRID_FPS))
         if slot > last_slot:
             if slot >= t_count:
                 break
             ring.append((slot, resized(frame)))
-            ring = ring[-3:]
-            if len(ring) == 3 and ring[1][0] == slot - 1 and ring[0][0] == slot - 2:
-                if slot % stride == 1:  # predict the CENTER frame of the window
-                    pending.append((slot - 1, [ring[0][1], ring[1][1], ring[2][1]]))
+            if len(ring) > 3:
+                ring = ring[-3:]
+            if len(ring) == 3:
+                center_slot = ring[1][0]
+                if center_slot >= next_center and ring[0][0] < center_slot < ring[2][0]:
+                    # input (before, center, after) on the 25 fps grid ->
+                    # predict the center; slot gaps from fps rounding tolerated
+                    pending.append((center_slot, [ring[0][1], ring[1][1], ring[2][1]]))
+                    next_center = center_slot + stride
                     if len(pending) >= batch:
                         flush()
             last_slot = slot
         if progress and frames_read % 1000 == 0:
-            print(f"  TrackNet: Frame {video_index}/{total or '?'}")
+            print(f"  TrackNet: Frame {frames_read}/{total or '?'}")
     flush()
     cap.release()
     return features, times

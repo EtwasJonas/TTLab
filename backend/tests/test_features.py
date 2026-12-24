@@ -60,7 +60,7 @@ def test_ball_features_with_stub(tmp_path):
     feats, times = ball.ball_features(path, table_points, detector=StubDetector())
     assert feats.shape == (50, ball.FEATURE_DIM) == (50, 6)
     assert np.allclose(np.diff(times), 1 / 25.0, atol=1e-3)
-    visible = feats[:, 4] == 1.0
+    visible = feats[:, 4] > 0.5  # confidence doubles as visibility strength
     assert visible.sum() >= 25
     xs = feats[visible, 0]
     assert xs[0] < xs[-1]  # glides left -> right

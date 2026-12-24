@@ -79,26 +79,37 @@ def _ball_features_yolo(
     rotation = get_display_rotation(video_path)
     centroid_x = float(np.mean([p[0] for p in table_points])) if table_points else None
 
-    # Sequential scan (one pass, no seeks); detection timestamps snapped to
-    # the nearest grid slot so later slots without a hit stay invisible.
-    hits: dict[int, tuple[float, float]] = {}
+    # Sequential scan; only frames on the 25 fps grid are decoded+detected,
+    # the rest are grabbed (no conversion) — 120 fps iPhone videos would
+    # otherwise cost 4.8x more detector calls than needed.
+    hits: dict[int, tuple[float, float, float]] = {}
     index = 0
+    last_slot = -1
+    next_needed = 0
     if t_start > 0:
         cap.set(cv2.CAP_PROP_POS_MSEC, t_start * 1000)
     while True:
+        if index < next_needed:
+            if not cap.grab():
+                break
+            index += 1
+            continue
         ok, frame = cap.read()
         if not ok or frame is None:
             break
         frame = rotate_frame(frame, rotation)
-        det = _best_detection(detector, frame)
-        if det is not None:
-            slot = min(t_count - 1, int(round(index / fps * GRID_FPS)))
-            hits[slot] = (det[0], det[1])
+        slot = min(t_count - 1, int(round(index / fps * GRID_FPS)))
+        if slot > last_slot:
+            det = _best_detection(detector, frame)
+            if det is not None:
+                hits[slot] = det
+            last_slot = slot
+            next_needed = int(round((slot + 1) * fps / GRID_FPS))
         index += 1
-        if index / fps > window_end:
-            break
         if progress and index % 2000 == 0:
             print(f"  Ball-Features: Frame {index}/{total or '?'}")
+        if index / fps > window_end + 1.0:
+            break
     cap.release()
 
     features = np.zeros((t_count, FEATURE_DIM), dtype=np.float32)
@@ -108,10 +119,10 @@ def _ball_features_yolo(
         if hit is None:
             last_x = last_y = None
             continue
-        x, y = hit
+        x, y, conf = hit
         features[i, 0] = x
         features[i, 1] = y
-        features[i, 4] = 1.0
+        features[i, 4] = conf  # detection confidence doubles as visibility strength
         if last_x is not None:
             features[i, 2] = (x - last_x) * GRID_FPS
             features[i, 3] = (y - last_y) * GRID_FPS
