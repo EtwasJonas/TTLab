@@ -52,7 +52,7 @@ def main():
         args.out,
         input_names=["features"],
         output_names=["in_play"],
-        dynamic_axes={"features": {0: "batch"}, "in_play": {0: "batch"}},
+        dynamic_axes={"features": {0: "batch", 1: "time"}, "in_play": {0: "batch"}},
         opset_version=17,
     )
     print(f"Exportiert: {args.out}")

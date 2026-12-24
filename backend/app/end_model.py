@@ -8,6 +8,8 @@ original core_end (analysis never aborts because of the end model).
 
 import os
 
+import numpy as np
+
 END_MODEL_ENV = "TTLAB_END_MODEL"
 WINDOW_BEFORE = 12.0
 WINDOW_AFTER = 4.0
@@ -51,6 +53,32 @@ def _get_session():
         return _model_session
 
 
+def refine_from_window(x: np.ndarray, window_start: float, core_end: float) -> tuple[float | None, dict]:
+    """Run the TCN on a ready-built (T, F) window and decode the refined end."""
+    import numpy as np
+
+    from ml.endmodel.decode import decode_end
+
+    session = _get_session()
+    prob = session.run(None, {"features": x[None].astype(np.float32)})[0][0]
+    n = len(prob)
+    end_frame = decode_end(prob)
+    if end_frame < 0:
+        return None, {"reason": "no in-play segment decoded"}
+    refined = window_start + end_frame / GRID_FPS
+
+    # never-cut guard: only move earlier when the model is confident that the
+    # cut part is out of play (plan rule from phase 6).
+    if refined < core_end:
+        cut_lo = max(0, int(np.ceil((refined - window_start) * GRID_FPS)))
+        cut_hi = min(n, int((core_end - window_start) * GRID_FPS))
+        if cut_hi > cut_lo:
+            mean_prob = float(np.mean(prob[cut_lo:cut_hi]))
+            if mean_prob >= NEVER_MOVE_GUARD:
+                return None, {"reason": f"guard: mean P {mean_prob:.2f} over cut part"}
+    return round(refined, 2), {"decoded_frame": end_frame, "window_start": round(window_start, 2)}
+
+
 def refine_end(
     video_path: str,
     core_end: float,
@@ -60,10 +88,8 @@ def refine_end(
     """Returns (refined_end | None, diagnostics). None = keep the original end."""
     import numpy as np
 
-    from ml.endmodel.decode import decode_end
     from ml.features import audio, ball
 
-    session = _get_session()
     window_start = max(0.0, core_end - WINDOW_BEFORE)
     audio_feats, times = audio.audio_features(
         video_path, offset=window_start, duration=WINDOW_BEFORE + WINDOW_AFTER
@@ -75,26 +101,10 @@ def refine_end(
         t_start=window_start,
         t_end=window_start + WINDOW_BEFORE + WINDOW_AFTER,
     )
-    n = min(len(audio_feats), len(ball_feats))
+    n = min(len(audio_feats), len(ball_feats), int((WINDOW_BEFORE + WINDOW_AFTER) * GRID_FPS))
     if n < int(2.0 * GRID_FPS):
         return None, {"reason": "window too short"}
     # pose group is a zero stub until phase 3 ships real pose features
     pose_zeros = np.zeros((n, 16), dtype=np.float32)
-    x = np.concatenate([audio_feats[:n], ball_feats[:n], pose_zeros], axis=1, dtype=np.float32)[None]
-
-    prob = session.run(None, {"features": x})[0][0]
-    end_frame = decode_end(prob[:n])
-    if end_frame < 0:
-        return None, {"reason": "no in-play segment decoded"}
-    refined = window_start + end_frame / GRID_FPS
-
-    # never-cut guard: only move earlier when the model is confident that the
-    # cut part is out of play (plan rule from phase 6).
-    if refined < core_end:
-        cut_lo = max(0, int(np.ceil((refined - window_start) * GRID_FPS)))
-        cut_hi = min(n, int((core_end - window_start) * GRID_FPS))
-        if cut_hi > cut_lo:
-            mean_prob = float(np.mean(prob[:n][cut_lo:cut_hi]))
-            if mean_prob >= NEVER_MOVE_GUARD:
-                return None, {"reason": f"guard: mean P {mean_prob:.2f} over cut part"}
-    return round(refined, 2), {"decoded_frame": end_frame, "window_start": round(window_start, 2)}
+    x = np.concatenate([audio_feats[:n], ball_feats[:n], pose_zeros], axis=1, dtype=np.float32)
+    return refine_from_window(x, window_start, core_end)

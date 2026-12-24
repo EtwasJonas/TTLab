@@ -59,13 +59,14 @@ def _metrics(pred_ends: list[int], target_ends: list[int]) -> dict:
     }
 
 
-def train_fold(x_train, y_train, x_val, y_val, groups, seed: int = 0, verbose: bool = True):
+def train_fold(x_train, y_train, x_val, y_val, groups, seed: int = 0, verbose: bool = True,
+               epochs: int = MAX_EPOCHS, lr: float = LR, patience: int = PATIENCE):
     import torch
     from ml.endmodel.model import EndTCN, split_groups
 
     torch.manual_seed(seed)
     model = EndTCN(groups=groups)
-    optimizer = torch.optim.Adam(model.parameters(), lr=LR)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     best_val, best_state, best_epoch, bad = float("inf"), None, 0, 0
 
     x_train_t = torch.from_numpy(x_train)
@@ -73,7 +74,7 @@ def train_fold(x_train, y_train, x_val, y_val, groups, seed: int = 0, verbose: b
     x_val_t = torch.from_numpy(x_val)
     y_val_t = torch.from_numpy(y_val)
 
-    for epoch in range(MAX_EPOCHS):
+    for epoch in range(epochs):
         model.train()
         perm = torch.randperm(len(x_train_t))
         for i in range(0, len(perm), BATCH):
@@ -93,7 +94,7 @@ def train_fold(x_train, y_train, x_val, y_val, groups, seed: int = 0, verbose: b
             best_state = {k: v.clone() for k, v in model.state_dict().items()}
         else:
             bad += 1
-            if bad >= PATIENCE:
+            if bad >= patience:
                 break
         if verbose and epoch % 10 == 0:
             print(f"    Epoche {epoch}: val_loss {val_loss:.4f}")
@@ -119,7 +120,7 @@ def predict_ends(model, x, y, batch: int = 32):
     return prob, pred_ends, target_ends
 
 
-def run(groups: dict, folds_only: bool, tag: str) -> dict:
+def run(groups: dict, folds_only: bool, tag: str, epochs: int = MAX_EPOCHS, lr: float = LR, patience: int = PATIENCE) -> dict:
     from ml.end_dataset import OUT_DIR as FOLD_DIR, FEATURE_ORDER, GRID_FPS as _
     from ml.endmodel.model import GROUPS
 
@@ -154,7 +155,8 @@ def run(groups: dict, folds_only: bool, tag: str) -> dict:
             print(f"  Fold {held_out}: keine val/train-Aufteilung, uebersprungen")
             continue
         print(f"Fold {held_out} (val {int(is_val.sum())}, train {int((~is_val).sum())}) ...")
-        model, best_epoch = train_fold(x[~is_val], y[~is_val], x[is_val], y[is_val], selected)
+        model, best_epoch = train_fold(x[~is_val], y[~is_val], x[is_val], y[is_val], selected,
+                                       epochs=epochs, lr=lr, patience=patience)
         best_epochs.append(best_epoch + 1)
         _, pred_ends, target_ends = predict_ends(model, x[is_val], y[is_val])
         metrics = _metrics(pred_ends, target_ends)
@@ -167,11 +169,12 @@ def run(groups: dict, folds_only: bool, tag: str) -> dict:
     print(f"GESAMT (val ueber alle Folds): {results['total']}")
 
     if not folds_only:
-        median_epochs = max(5, int(np.median(best_epochs))) if best_epochs else MAX_EPOCHS
+        median_epochs = max(5, int(np.median(best_epochs))) if best_epochs else epochs
         print(f"Finalmodell: Training auf allen Matches ({median_epochs} Epochen) ...")
         x_all = np.concatenate([np.load(p)["x"][:, :, cols] for p in fold_paths], axis=0)
         y_all = np.concatenate([np.load(p)["y"] for p in fold_paths], axis=0)
-        model, _ = train_fold(x_all, y_all, x_all[:1], y_all[:1], selected)  # val unused
+        model, _ = train_fold(x_all, y_all, x_all[:1], y_all[:1], selected,
+                              epochs=median_epochs, lr=lr, patience=patience)  # val unused
         os.makedirs(OUT_DIR, exist_ok=True)
         state_path = os.path.join(OUT_DIR, f"end_tcn_{tag}.pt")
         import torch
@@ -196,9 +199,13 @@ def main():
     )
     parser.add_argument("--folds-only", action="store_true")
     parser.add_argument("--tag", default=None, help="Suffix fuer Ergebnis-/Modelldateien")
+    parser.add_argument("--epochs", type=int, default=MAX_EPOCHS)
+    parser.add_argument("--lr", type=float, default=LR)
+    parser.add_argument("--patience", type=int, default=PATIENCE)
     args = parser.parse_args()
     tag = args.tag or "+".join(args.groups) or "all"
-    run(dict.fromkeys(args.groups), args.folds_only, tag)
+    run(dict.fromkeys(args.groups), args.folds_only, tag,
+        epochs=args.epochs, lr=args.lr, patience=args.patience)
     return 0
 
 
