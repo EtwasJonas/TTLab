@@ -65,6 +65,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", default=DEFAULT_STATE)
     parser.add_argument("--limit", type=int, default=None, help="nur die ersten N Frames je Split")
+    parser.add_argument("--val-only", action="store_true", help="Train-Split ueberspringen")
     args = parser.parse_args()
 
     from ml.tracknet.dataset import TrackNetDataset
@@ -81,10 +82,11 @@ def main():
     train_ds.items = [
         a for a in train_ds.items if (a["match_id"], a["frame_index"]) not in val_keys
     ]
-    print(f"Train: {len(train_ds)} Frames")
-    eval_split(model, train_ds, device, [0.5, 0.2, 0.05], limit=args.limit)
+    if not args.val_only:
+        print(f"Train: {len(train_ds)} Frames")
+        eval_split(model, train_ds, device, [0.5, 0.3, 0.2, 0.1], limit=args.limit)
     print(f"Val: {len(val_ds)} Frames")
-    eval_split(model, val_ds, device, [0.5, 0.2, 0.05], limit=args.limit)
+    eval_split(model, val_ds, device, [0.5, 0.3, 0.2, 0.1], limit=args.limit)
     return 0
 
 

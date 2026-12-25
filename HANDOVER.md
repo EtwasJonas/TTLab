@@ -190,12 +190,18 @@ decides WHEN each one ends. Plan: `~/.opencode/plan/rally-end-detection.md`.
   side vs. table centroid), pose (16 zero stub until phase 3 poses land). Videos are 120 fps —
   feature scans grab-skip to grid frames only (~5× faster than naive).
 - **TrackNet tracker (phase 3, `ml/tracknet/`):** 3-frame U-Net → heatmap (σ 2.5), context frames
-  spaced at 25 fps, official wBCE **with w = prediction** (a target-weighted variant trains
-  backwards — regression test in `tests/test_tracknet_infer.py`). v1/v2 runs (broken loss) F1 0.0;
-  v3 with the fixed loss is training. **This machine has NO NVIDIA GPU anymore** (AMD 890M iGPU) —
-  torch is CPU-only; training ~4 h/30 epochs. All 618 ball labels are from match 2 (615) + match 4
-  (3) → only temporal split possible until more matches are labeled. **USER TASK: ~1000 more
-  labeled ball frames.**
+  spaced at 25 fps. Plain BCE — the official wBCE (w = prediction) collapsed to a constant heatmap
+  (loss 0.0007, F1 0.0 even on train frames: stable constant-output equilibrium when blobs are
+  0.1 % of pixels). **180° display rotation**: matches 2/4/7 have rotation metadata; labels were
+  made on rotated frames, the dataset now rotates too (`dataset.py`, regression test). Early stop
+  on val loss (F1 = 0 for many epochs while localization emerges). Result after the fixes
+  (25.12.2026, 30 epochs CPU ≈ 10 h, 494/124 temporal split of match 2): val **F1 0.59 @ thr 0.3**
+  (P 0.71 / R 0.50), thr 0.5: F1 0.51 (P 0.95 / R 0.35) — still below the YOLO detector
+  (P 0.839 / R 0.753) and NOT exported (an ONNX at `data/models/tracknet/ball_tracknet.onnx`
+  would auto-activate in `features/ball.py`). **This machine has NO NVIDIA GPU anymore** (AMD 890M
+  iGPU) — CPU training ~20 min/epoch; GTX 1050 desktop (Linux, `ml/README.md`) or torch-directml
+  are the speedups. All 618 ball labels are from match 2 (615) + match 4 (3) → only temporal split
+  possible until more matches are labeled. **USER TASK: ~1000 more labeled ball frames.**
 - **Dataset (phase 4, `ml/end_dataset.py`):** end-anchored 16 s windows (12 s before / 4 s after
   the anchor), sin²-soft in-play targets, strict per-match folds.
 - **End TCN (phase 5, `ml/endmodel/`):** per-group projections → dilated TCN → per-frame in-play
